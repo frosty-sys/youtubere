@@ -1,4 +1,4 @@
-## YouTube! v1.0
+## YouTube! v0.01
 
 ### Highlights
 - **Custom System Floating Overlay Player**: Replaced Android's default Picture-in-Picture overlay with a custom floating video player using `Display over other apps` (`SYSTEM_ALERT_WINDOW`). Continues live YouTube playback over other apps with zero restart, rounded corners, drag-to-move, 3-step resizing, play/pause, ±10s seek, and long-press audio-only background mode.
