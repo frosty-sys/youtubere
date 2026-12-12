@@ -1,0 +1,18 @@
+default_platform(:android)
+
+platform :android do
+  desc "Run JVM unit tests"
+  lane :test do
+    gradle(task: ":app:testDebugUnitTest")
+  end
+
+  desc "Build universal debug APK"
+  lane :debug do
+    gradle(task: ":app:assembleDebug")
+  end
+
+  desc "Build universal release APK"
+  lane :release do
+    gradle(task: ":app:assembleRelease")
+  end
+end

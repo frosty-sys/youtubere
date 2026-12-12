@@ -1,0 +1,6 @@
+{
+  "name": "YouTube!",
+  "description": "Performance-optimized YouTube! app for Android 6 and low-RAM devices with custom video player and video/audio downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

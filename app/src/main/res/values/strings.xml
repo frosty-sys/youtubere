@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">YouTube!</string>
+    <string name="loading_text">Loading ....</string>
+    <string name="offline_title">You\'re offline</string>
+    <string name="offline_subtitle">Check your connection and try again.</string>
+    <string name="offline_retry">Retry</string>
+    <string name="offline_downloads">Downloads</string>
+    <string name="tap_to_play">Tap to Play</string>
+    <string name="download_video">Download</string>
+    <string name="download_sheet_title">Download Options</string>
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
+</resources>

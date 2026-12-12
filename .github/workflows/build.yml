@@ -1,0 +1,186 @@
+name: Create and build signed APK and source code
+
+on:
+  push:
+    branches: [ "main" ]
+    tags: [ "v*" ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Remove Legacy com/example Folders if Present
+        run: |
+          rm -rf app/src/main/java/com/example app/src/test/java/com/example app/src/androidTest/java/com/example
+
+      - name: Extract Version Name from Gradle
+        id: version
+        run: |
+          VERSION_NAME=$(grep -E 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -z "$VERSION_NAME" ]; then
+            echo "ERROR: Could not determine versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "Detected version: v${VERSION_NAME}"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Package Source Code Archive
+        run: |
+          mkdir -p release-apks
+          VERSION_NAME="${{ steps.version.outputs.version_name }}"
+          ARCHIVE_PATH="release-apks/YouTube-RE-v${VERSION_NAME}.source-code.zip"
+          git archive --format=zip \
+            --prefix="YouTube-RE-v${VERSION_NAME}/" \
+            -o "$ARCHIVE_PATH" \
+            HEAD
+          ls -lh "$ARCHIVE_PATH"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android SDK Platform & Build Tools
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
+
+      - name: Apply Universal Release APK Optimizations to Gradle
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("app/build.gradle.kts")
+          text = path.read_text(encoding="utf-8")
+
+          # Enable R8 shrinking and resource shrinking for smaller universal release APK
+          text = text.replace(
+              "isMinifyEnabled = false",
+              "isMinifyEnabled = true\n      isShrinkResources = true",
+              1,
+          )
+
+          # Let CI sign the universal release APK explicitly with apksigner so any KEY_ALIAS works
+          text = text.replace(
+              'signingConfig = signingConfigs.getByName("release")',
+              '// Signed in CI via zipalign + apksigner',
+              1,
+          )
+
+          path.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Build Unsigned Universal Release APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --build-cache --stacktrace
+
+      - name: Decode Keystore, Zipalign, Sign, and Verify Universal APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: Missing signing secrets. Configure KEYSTORE_BASE64, KEYSTORE_PASSWORD (or STORE_PASSWORD), KEY_ALIAS, and KEY_PASSWORD."
+            exit 1
+          fi
+
+          mkdir -p release-apks
+          echo "$KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
+
+          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+
+          RAW_APK=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            echo "ERROR: Could not find built release APK in app/build/outputs/apk/release"
+            exit 1
+          fi
+
+          ALIGNED_APK="release-apks/aligned-release.apk"
+          SIGNED_APK="release-apks/YouTube-RE-v${VERSION_NAME}.apk"
+
+          "$ZIPALIGN" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
+          "$APKSIGNER" sign \
+            --ks release-keystore.jks \
+            --ks-pass "pass:${KEYSTORE_PASSWORD}" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "pass:${KEY_PASSWORD}" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+
+          "$APKSIGNER" verify --verbose "$SIGNED_APK"
+          rm -f "$ALIGNED_APK" release-keystore.jks
+          ls -lh release-apks/
+
+      - name: Upload Signed APK and Source Archive Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: YouTube-RE-v${{ steps.version.outputs.version_name }}
+          path: |
+            release-apks/YouTube-RE-v${{ steps.version.outputs.version_name }}.apk
+            release-apks/YouTube-RE-v${{ steps.version.outputs.version_name }}.source-code.zip
+          if-no-files-found: error
+
+      - name: Create or Update GitHub Release on Tag Push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-apks/YouTube-RE-v${{ steps.version.outputs.version_name }}.apk
+            release-apks/YouTube-RE-v${{ steps.version.outputs.version_name }}.source-code.zip
+          body_path: RELEASE_NOTES.md
+          draft: false
+          generate_release_notes: true
+
+      - name: Attach Release Assets to Published Release if Missing
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ "$GITHUB_EVENT_NAME" != "release" ]; then
+            TAG_NAME=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' || true)
+          fi
+          if [ -z "$TAG_NAME" ]; then
+            echo "No published GitHub release found to attach assets."
+            exit 0
+          fi
+          echo "Checking release ${TAG_NAME} for missing assets..."
+          EXISTING=$(gh release view "$TAG_NAME" --json assets --jq '.assets[].name' || true)
+          for FILE in "release-apks/YouTube-RE-v${VERSION_NAME}.apk" "release-apks/YouTube-RE-v${VERSION_NAME}.source-code.zip"; do
+            BASENAME=$(basename "$FILE")
+            if ! echo "$EXISTING" | grep -qx "$BASENAME"; then
+              echo "Uploading ${BASENAME} to release ${TAG_NAME}..."
+              gh release upload "$TAG_NAME" "$FILE" --clobber
+            else
+              echo "${BASENAME} already attached to ${TAG_NAME}."
+            fi
+          done

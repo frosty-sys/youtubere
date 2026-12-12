@@ -1,0 +1,5 @@
+- Custom system floating overlay video player over other apps using Display over other apps permission
+- Added setting to toggle custom fullscreen video player controls on or off
+- Migrated package ID to com.frostysys.youtube.re
+- Multi-source video downloads (SSYouTube, SaveFrom, custom sources) with queue manager and local search
+- Background audio playback with notification bar controls and local cache management

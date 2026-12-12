@@ -1,0 +1,9 @@
+YouTube! is a fast, lightweight Android YouTube client designed for smooth playback, floating multitasking, and offline downloads.
+
+Key Features:
+- Custom System Floating Overlay Player: Watch YouTube and downloaded videos over any app with rounded corners, smooth dragging, resizing, seek controls, and zero-reload playback continuation.
+- Background Audio Mode: Dismiss the floating video or long-press it to keep listening in the background with notification bar controls showing video artwork, remaining time, and next/previous buttons.
+- Flexible Fullscreen Player: Use custom fullscreen gesture and speed controls or switch back to YouTube's native fullscreen player anytime in Settings.
+- Multi-Source Video Downloads: Download videos via SSYouTube, SaveFrom, or custom download sources with a background queue manager, remaining MB indicator, format selection, and local search.
+- Built-in Offline Player: Watch saved videos offline with 0.5x to 2x playback speed controls and floating overlay support.
+- Local Cache Cleaner: Inspect and clear temporary web and media cache directly from Settings.
