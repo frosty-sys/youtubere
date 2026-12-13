@@ -43,6 +43,10 @@ class MainActivity : ComponentActivity() {
 
   private fun handleIncomingIntent(incomingIntent: Intent?) {
     if (incomingIntent == null) return
+    if (incomingIntent.getBooleanExtra(FloatingOverlayService.EXTRA_ENTER_FULLSCREEN, false)) {
+      incomingIntent.removeExtra(FloatingOverlayService.EXTRA_ENTER_FULLSCREEN)
+      viewModel.requestEnterFullscreen()
+    }
     val expandLocalUri = incomingIntent.getStringExtra(FloatingOverlayService.EXTRA_EXPAND_LOCAL_URI)
     if (!expandLocalUri.isNullOrBlank()) {
       viewModel.requestExpandLocalItem(expandLocalUri)

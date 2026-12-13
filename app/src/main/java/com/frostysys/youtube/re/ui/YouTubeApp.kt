@@ -128,6 +128,7 @@ fun YouTubeApp(
   val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
   val floatingOverlaySource by viewModel.floatingOverlaySource.collectAsStateWithLifecycle()
   val pendingExpandLocalUri by viewModel.pendingExpandLocalUri.collectAsStateWithLifecycle()
+  val pendingEnterFullscreen by viewModel.pendingEnterFullscreen.collectAsStateWithLifecycle()
   val initialUrl = remember { viewModel.consumeInitialUrl() }
 
   var webView by remember { mutableStateOf<WebView?>(null) }
@@ -164,6 +165,17 @@ fun YouTubeApp(
       viewModel.consumePendingExpandLocalItem()?.let { item ->
         activeOfflineItem = item
       }
+    }
+  }
+
+  LaunchedEffect(pendingEnterFullscreen, webView) {
+    if (pendingEnterFullscreen && webView != null) {
+      viewModel.consumePendingEnterFullscreen()
+      delay(260L)
+      webView?.evaluateJavascript(
+        "if (window.__ytLiteRequestFullscreen) window.__ytLiteRequestFullscreen();",
+        null,
+      )
     }
   }
 
@@ -596,6 +608,8 @@ fun YouTubeApp(
           viewModel.settingsRepo.removeCustomDownloadSource(sourceId)
         },
         onBackgroundOverlayChanged = { viewModel.settingsRepo.setBackgroundOverlayEnabled(it) },
+        onOverlayCustomControlsChanged = { viewModel.setOverlayCustomControlsEnabled(it) },
+        onOverlayShowNextPrevChanged = { viewModel.setOverlayShowNextPrev(it) },
         onCustomFullscreenPlayerChanged = { viewModel.setCustomFullscreenPlayerEnabled(it) },
         onForceYoutDashChanged = { viewModel.settingsRepo.setForceYoutDashOverlayLink(it) },
         onMediaNotificationChanged = { viewModel.setMediaNotificationEnabled(it) },

@@ -38,3 +38,8 @@ Thank you for your interest in contributing to **YouTube!** (`com.frostysys.yout
 2. Keep commits focused and well-described.
 3. Verify `./gradlew :app:assembleDebug` and unit tests pass locally.
 4. Fill out the Pull Request template clearly and attach screenshots or screen recordings for UI changes.
+
+## License
+
+By contributing to this repository, you agree that your contributions will be licensed under the **GNU General Public License v3.0 (GPLv3)** (`LICENSE`).
+

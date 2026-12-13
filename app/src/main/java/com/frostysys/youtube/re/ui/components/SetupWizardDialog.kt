@@ -20,12 +20,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircleFilled
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,11 +54,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -128,19 +134,24 @@ fun SetupWizardDialog(
         dismissOnBackPress = false,
         dismissOnClickOutside = false,
         usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
       ),
   ) {
-    Surface(
-      shape = RoundedCornerShape(28.dp),
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 10.dp,
-      shadowElevation = 16.dp,
-      border = BorderStroke(1.dp, YouTubeRed.copy(alpha = 0.35f)),
-      modifier =
-        Modifier.fillMaxWidth(0.92f)
-          .padding(vertical = 16.dp)
-          .testTag("setup_wizard_dialog"),
+    Box(
+      modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 16.dp),
+      contentAlignment = Alignment.Center,
     ) {
+      Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 10.dp,
+        shadowElevation = 16.dp,
+        border = BorderStroke(1.dp, YouTubeRed.copy(alpha = 0.35f)),
+        modifier =
+          Modifier.fillMaxWidth()
+            .widthIn(max = 460.dp)
+            .testTag("setup_wizard_dialog"),
+      ) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(24.dp),
       ) {
@@ -472,6 +483,7 @@ fun SetupWizardDialog(
         }
       }
     }
+    }
   }
 
   if (showLoginPopup) {
@@ -493,6 +505,12 @@ fun GoogleLoginPopupDialog(
   onLoginSuccess: () -> Unit,
 ) {
   var isLoading by remember { mutableStateOf(true) }
+  var isWebViewReady by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    withFrameNanos {}
+    isWebViewReady = true
+  }
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -501,41 +519,52 @@ fun GoogleLoginPopupDialog(
         dismissOnBackPress = true,
         dismissOnClickOutside = false,
         usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
       ),
   ) {
-    Surface(
-      shape = RoundedCornerShape(24.dp),
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 12.dp,
-      modifier =
-        Modifier.fillMaxWidth(0.95f)
-          .height(560.dp)
-          .testTag("google_login_popup_dialog"),
+    Box(
+      modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 16.dp),
+      contentAlignment = Alignment.Center,
     ) {
-      Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = "Google Sign-In",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-          )
-          IconButton(onClick = onDismiss) {
-            Icon(imageVector = Icons.Rounded.Close, contentDescription = "Close login")
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 12.dp,
+        modifier =
+          Modifier.fillMaxWidth()
+            .widthIn(max = 520.dp)
+            .fillMaxHeight(0.84f)
+            .testTag("google_login_popup_dialog"),
+      ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = "Google Sign-In",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+            )
+            IconButton(onClick = onDismiss) {
+              Icon(imageVector = Icons.Rounded.Close, contentDescription = "Close login")
+            }
           }
-        }
 
-        if (isLoading) {
-          LinearProgressIndicator(
-            color = YouTubeRed,
-            modifier = Modifier.fillMaxWidth().height(2.5.dp),
-          )
-        }
+          if (isLoading) {
+            LinearProgressIndicator(
+              color = YouTubeRed,
+              modifier = Modifier.fillMaxWidth().height(2.5.dp),
+            )
+          }
 
-        AndroidView(
+          if (!isWebViewReady) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              CircularProgressIndicator(color = YouTubeRed)
+            }
+          } else {
+          AndroidView(
           factory = { ctx ->
             WebView(ctx).apply {
               layoutParams =
@@ -597,6 +626,8 @@ fun GoogleLoginPopupDialog(
           },
           modifier = Modifier.fillMaxSize(),
         )
+          }
+        }
       }
     }
   }

@@ -1,14 +1,14 @@
 # YouTube! (`com.frostysys.youtube.re`)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Android Min SDK](https://img.shields.io/badge/Android-6.0%2B%20(API%2023)-brightgreen.svg)](app/build.gradle.kts)
-[![Version](https://img.shields.io/badge/Version-v0.03-blue.svg)](RELEASE_NOTES.md)
+[![Version](https://img.shields.io/badge/Version-v0.04-blue.svg)](RELEASE_NOTES.md)
 
 A fast, lightweight Android YouTube client built with Kotlin and Jetpack Compose featuring a custom system-level floating overlay video player, background audio controls, multi-source video downloads, and local offline playback.
 
 ## Features
 
-- **Custom System Floating Overlay Player**: Watch standard YouTube videos, Shorts, and downloaded media over other apps using Android's `Display over other apps` permission (`SYSTEM_ALERT_WINDOW`) — with rounded corners, drag-to-move, 3-step resizing, ±10s seek, real-time synced controls, and seamless live stream continuation without restarting or auto-pausing.
+- **Modern System Floating Overlay Player**: Watch standard YouTube videos, Shorts, No-Cookie embeds, and downloaded media over other apps (`SYSTEM_ALERT_WINDOW`) — with rounded corners, interactive pinch-to-resize, smooth dragging, one-tap Fullscreen return, optional Next/Previous buttons, or YouTube's native controls & subtitles inside the floating window.
 - **Background Audio Playback**: Long-press the floating overlay (or tap Audio-Only) to keep listening in the background with rich notification bar controls (Play/Pause, Previous, Next, thumbnail, and remaining duration).
 - **Custom or Native Fullscreen Player**: Enjoy custom fullscreen video controls (seek ±10s, playback speed `0.5x`–`2x`, orientation toggle, screen lock) or disable the custom fullscreen player in Settings to use YouTube's native fullscreen controls.
 - **Multi-Source Video Downloads & Queue Manager**: Download videos via SSYouTube, SaveFrom, or custom download sources with a background download queue, remaining MB progress indicator, local search, format selection (`MP4`, `MKV`, `WEBM`, `MP3`, `M4A`), and automatic saving to `Downloads/YouTube! Downloads`.
@@ -55,7 +55,7 @@ Push to `main`, push a `v*` tag, or trigger **Actions → Create and build signe
 
 - **App Name**: YouTube!
 - **Application ID**: `com.frostysys.youtube.re`
-- **Current Version**: `0.03` (`versionCode = 3`)
+- **Current Version**: `0.04` (`versionCode = 4`)
 - **Minimum Android Version**: Android 6.0 (API 23)
 - **Target Android Version**: Android 16 (API 36)
 
@@ -66,4 +66,4 @@ Push to `main`, push a `v*` tag, or trigger **Actions → Create and build signe
 - [Contributing Guide](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Security Policy](SECURITY.md)
-- [MIT License](LICENSE)
+- [GNU GPLv3 License](LICENSE)

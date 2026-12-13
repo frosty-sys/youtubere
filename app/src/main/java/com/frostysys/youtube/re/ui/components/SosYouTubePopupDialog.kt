@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +79,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -753,8 +756,15 @@ fun SosYouTubePopupDialog(
     popupWebView?.loadUrl(targetUrl)
   }
 
-  val webView = remember {
-    WebView(context).apply {
+  var isWebViewReady by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    withFrameNanos {}
+    isWebViewReady = true
+  }
+
+  fun createPopupWebView(hostCtx: Context): WebView =
+    WebView(hostCtx).apply {
       layoutParams =
         ViewGroup.LayoutParams(
           ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1075,7 +1085,6 @@ fun SosYouTubePopupDialog(
       }
       loadUrl(initialTargetUrl)
     }
-  }
 
   LaunchedEffect(targetYoutubeUrl) {
     val isRewrite = activeSource.mode == DownloadSourceMode.SOS_DOMAIN_REWRITE
@@ -1095,9 +1104,8 @@ fun SosYouTubePopupDialog(
     popupWebView?.loadUrl(newUrl)
   }
 
-  LaunchedEffect(webView, blockPopups, autoScrollEnabled, activeSource) {
-    popupWebView = webView
-    webView.evaluateJavascript(
+  LaunchedEffect(popupWebView, blockPopups, autoScrollEnabled, activeSource) {
+    popupWebView?.evaluateJavascript(
       buildInjectedScript(
         blockSubsequentPopups = blockPopups,
         enableAutoScroll = autoScrollEnabled,
@@ -1108,10 +1116,13 @@ fun SosYouTubePopupDialog(
     )
   }
 
-  DisposableEffect(webView) {
+  DisposableEffect(Unit) {
     onDispose {
-      webView.stopLoading()
-      webView.destroy()
+      popupWebView?.let { wv ->
+        wv.stopLoading()
+        wv.destroy()
+      }
+      popupWebView = null
     }
   }
 
@@ -1133,15 +1144,20 @@ fun SosYouTubePopupDialog(
         usePlatformDefaultWidth = false,
         dismissOnBackPress = false,
         dismissOnClickOutside = false,
+        decorFitsSystemWindows = false,
       ),
   ) {
-    Surface(
-      shape = RoundedCornerShape(18.dp),
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 8.dp,
-      shadowElevation = 12.dp,
-      modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.91f),
+    Box(
+      modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 8.dp, vertical = 10.dp),
+      contentAlignment = Alignment.Center,
     ) {
+      Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp,
+        shadowElevation = 12.dp,
+        modifier = Modifier.fillMaxWidth(0.98f).fillMaxHeight(0.94f),
+      ) {
       Column(modifier = Modifier.fillMaxSize()) {
         // Popup Top Toolbar
         Row(
@@ -1442,21 +1458,30 @@ fun SosYouTubePopupDialog(
           HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
         }
 
-        // Embedded sosyoutube.com / SaveFrom / Custom converter WebView
-        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-          AndroidView(
-            factory = { ctx ->
-              FrameLayout(ctx).apply {
-                if (webView.parent != null) {
-                  (webView.parent as ViewGroup).removeView(webView)
+        // Embedded sosyoutube.com / SaveFrom / Custom converter WebView (deferred by 1 frame so Dialog opens instantaneously)
+        Box(
+          modifier = Modifier.fillMaxWidth().weight(1f),
+          contentAlignment = Alignment.Center,
+        ) {
+          if (!isWebViewReady) {
+            CircularProgressIndicator(color = YouTubeRed)
+          } else {
+            AndroidView(
+              factory = { ctx ->
+                val created = popupWebView ?: createPopupWebView(ctx).also { popupWebView = it }
+                FrameLayout(ctx).apply {
+                  if (created.parent != null) {
+                    (created.parent as ViewGroup).removeView(created)
+                  }
+                  addView(created)
                 }
-                addView(webView)
-              }
-            },
-            modifier = Modifier.fillMaxSize(),
-          )
+              },
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
         }
       }
+    }
     }
   }
 

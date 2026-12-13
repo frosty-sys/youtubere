@@ -47,6 +47,8 @@ object SharedWebViewHost {
   @Volatile private var mainContainerRef: WeakReference<FrameLayout>? = null
   @Volatile var isHostedInOverlay: Boolean = false
     private set
+  @Volatile var overlayKeepNativeControls: Boolean = false
+  @Volatile var onOverlayNativeFullscreenCallback: (() -> Unit)? = null
 
   private val attemptedDotVideoIds = mutableSetOf<String>()
   @Volatile private var pendingDotFallbackUrl: String? = null
@@ -139,6 +141,13 @@ object SharedWebViewHost {
                 } else {
                   callbacks?.onPageStarted(targetUrl)
                   loadUrl(targetUrl)
+                }
+              }
+            },
+            onOverlayFullscreenRequested = {
+              post {
+                if (isHostedInOverlay) {
+                  onOverlayNativeFullscreenCallback?.invoke()
                 }
               }
             },
@@ -284,8 +293,9 @@ object SharedWebViewHost {
               }
               view?.evaluateJavascript(YouTubeOptimizationScripts.CORE_INJECTION_JS, null)
               if (isHostedInOverlay) {
+                val keepNative = overlayKeepNativeControls
                 view?.evaluateJavascript(
-                  "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true);",
+                  "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true, $keepNative);",
                   null,
                 )
               }
@@ -354,6 +364,11 @@ object SharedWebViewHost {
             }
 
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+              if (isHostedInOverlay) {
+                runCatching { callback?.onCustomViewHidden() }
+                onOverlayNativeFullscreenCallback?.invoke()
+                return
+              }
               callbacks?.onFullscreenToggle(view, callback)
             }
 
@@ -402,6 +417,8 @@ object SharedWebViewHost {
 
   fun reattachToMainContainerIfAvailable(activityContext: Context? = null) {
     isHostedInOverlay = false
+    overlayKeepNativeControls = false
+    onOverlayNativeFullscreenCallback = null
     if (activityContext != null) {
       contextWrapper?.baseContext = activityContext
     }

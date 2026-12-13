@@ -193,6 +193,8 @@ data class AppSettingsState(
   val defaultDownloadSourceId: String = DownloadSource.ID_SSYOUTUBE,
   val customDownloadSources: List<DownloadSource> = emptyList(),
   val backgroundOverlayEnabled: Boolean = true,
+  val overlayCustomControlsEnabled: Boolean = true,
+  val overlayShowNextPrev: Boolean = false,
   val customFullscreenPlayerEnabled: Boolean = true,
   val forceYoutDashOverlayLink: Boolean = false,
   val mediaNotificationEnabled: Boolean = true,

@@ -72,6 +72,7 @@ class BackgroundPlayWebView(context: Context) : WebView(context) {
 class YouTubeJsBridge(
   private val onMetadata: (String) -> Unit,
   private val onNavigateUrl: (String) -> Unit,
+  private val onOverlayFullscreenRequested: () -> Unit = {},
 ) {
   @JavascriptInterface
   fun onPageMetadata(jsonPayload: String) {
@@ -81,6 +82,11 @@ class YouTubeJsBridge(
   @JavascriptInterface
   fun navigateToUrl(targetUrl: String) {
     onNavigateUrl(targetUrl)
+  }
+
+  @JavascriptInterface
+  fun onOverlayFullscreenRequested() {
+    onOverlayFullscreenRequested.invoke()
   }
 }
 

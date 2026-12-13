@@ -16,8 +16,8 @@ android {
     applicationId = "com.frostysys.youtube.re"
     minSdk = 23
     targetSdk = 36
-    versionCode = 3
-    versionName = "0.03"
+    versionCode = 4
+    versionName = "0.04"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

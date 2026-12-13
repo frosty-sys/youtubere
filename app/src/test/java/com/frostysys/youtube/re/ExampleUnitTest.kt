@@ -22,14 +22,30 @@ class ExampleUnitTest {
     val defaults = AppSettingsState()
     assertTrue(defaults.customFullscreenPlayerEnabled)
     assertTrue(defaults.backgroundOverlayEnabled)
+    assertTrue(defaults.overlayCustomControlsEnabled)
+    assertFalse(defaults.overlayShowNextPrev)
     assertFalse(defaults.forceYoutDashOverlayLink)
   }
 
   @Test
-  fun overlayHelpers_computeAspectRatiosAndYoutDashFallbackUrl() {
+  fun overlayHelpers_computeAspectRatiosAndNoCookieOverlayUrls() {
     assertEquals(
       "https://m.yout-ube.com/watch?v=dQw4w9WgXcQ",
       YouTubeOptimizationScripts.toYoutDashOverlayUrl("https://m.youtube.com./watch?v=dQw4w9WgXcQ"),
+    )
+    assertEquals(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1&rel=0&modestbranding=1&enablejsapi=1&controls=1",
+      YouTubeOptimizationScripts.toNoCookieEmbedUrl(
+        url = "https://m.youtube.com./watch?v=dQw4w9WgXcQ",
+        showControls = true,
+      ),
+    )
+    assertEquals(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1&rel=0&modestbranding=1&enablejsapi=1&controls=0",
+      YouTubeOptimizationScripts.toNoCookieEmbedUrl(
+        url = "https://m.youtube.com/shorts/dQw4w9WgXcQ",
+        showControls = false,
+      ),
     )
     assertTrue(YouTubeOptimizationScripts.computeVideoAspectRatio(true, 1080, 1920) < 0.7f)
     assertTrue(YouTubeOptimizationScripts.computeVideoAspectRatio(false, 1920, 1080) > 1.7f)
@@ -39,13 +55,17 @@ class ExampleUnitTest {
   fun overlayJsScript_containsActiveVideoTargetingAncestorUntransformAndPauseGuard() {
     val js = YouTubeOptimizationScripts.CORE_INJECTION_JS
     assertTrue(js.contains("function getActiveVideo()"))
+    assertTrue(js.contains("function getActiveEmbedFrame()"))
     assertTrue(js.contains("function getYouTubePlayer()"))
     assertTrue(js.contains("function isOverlayPlaybackProtected(v)"))
     assertTrue(js.contains("HTMLMediaElement.prototype.pause"))
     assertTrue(js.contains("yt-lite-pip-ancestor"))
     assertTrue(js.contains("yt-lite-pip-active-video"))
+    assertTrue(js.contains("yt-lite-pip-native-host"))
     assertTrue(js.contains("window.__ytLiteProtectOverlayPlayback"))
     assertTrue(js.contains("window.__ytLiteEnsureOverlayPlaying"))
+    assertTrue(js.contains("window.__ytLiteRequestFullscreen"))
+    assertTrue(js.contains("onOverlayFullscreenRequested"))
     assertTrue(js.contains("window.__ytLiteGetState"))
     assertTrue(js.contains("window.__ytLiteUserPaused"))
   }

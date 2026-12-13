@@ -25,6 +25,8 @@ class AppSettingsRepository(context: Context) {
     private const val KEY_DEFAULT_DOWNLOAD_SOURCE_ID = "default_download_source_id"
     private const val KEY_CUSTOM_DOWNLOAD_SOURCES = "custom_download_sources_json_v1"
     private const val KEY_BG_OVERLAY = "bg_overlay_enabled"
+    private const val KEY_OVERLAY_CUSTOM_CONTROLS = "overlay_custom_controls_enabled"
+    private const val KEY_OVERLAY_SHOW_NEXT_PREV = "overlay_show_next_prev"
     private const val KEY_CUSTOM_FULLSCREEN_PLAYER = "custom_fullscreen_player_enabled"
     private const val KEY_FORCE_YOUT_DASH = "force_yout_dash_overlay"
     private const val KEY_MEDIA_NOTIF = "media_notification_enabled"
@@ -56,13 +58,15 @@ class AppSettingsRepository(context: Context) {
 
         AppSettingsState(
           setupWizardCompleted = prefs.getBoolean(KEY_SETUP_COMPLETED, false),
-          googleSignedIn = prefs.getBoolean(KEY_GOOGLE_SIGNED_IN, false) || hasGoogleAuthCookie(),
+          googleSignedIn = prefs.getBoolean(KEY_GOOGLE_SIGNED_IN, false),
           logoAnimationEnabled = prefs.getBoolean(KEY_LOGO_ANIMATION, false),
           autoScrollEnabled = prefs.getBoolean(KEY_AUTO_SCROLL_SS, true),
           defaultFormat = prefs.getString(KEY_DEFAULT_FORMAT, "mp4") ?: "mp4",
           defaultDownloadSourceId = validSourceId,
           customDownloadSources = customList,
           backgroundOverlayEnabled = prefs.getBoolean(KEY_BG_OVERLAY, true),
+          overlayCustomControlsEnabled = prefs.getBoolean(KEY_OVERLAY_CUSTOM_CONTROLS, true),
+          overlayShowNextPrev = prefs.getBoolean(KEY_OVERLAY_SHOW_NEXT_PREV, false),
           customFullscreenPlayerEnabled = prefs.getBoolean(KEY_CUSTOM_FULLSCREEN_PLAYER, true),
           forceYoutDashOverlayLink = prefs.getBoolean(KEY_FORCE_YOUT_DASH, false),
           mediaNotificationEnabled = prefs.getBoolean(KEY_MEDIA_NOTIF, true),
@@ -244,6 +248,16 @@ class AppSettingsRepository(context: Context) {
   fun setBackgroundOverlayEnabled(enabled: Boolean) {
     prefs.edit().putBoolean(KEY_BG_OVERLAY, enabled).apply()
     _settings.update { it.copy(backgroundOverlayEnabled = enabled) }
+  }
+
+  fun setOverlayCustomControlsEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_OVERLAY_CUSTOM_CONTROLS, enabled).apply()
+    _settings.update { it.copy(overlayCustomControlsEnabled = enabled) }
+  }
+
+  fun setOverlayShowNextPrev(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_OVERLAY_SHOW_NEXT_PREV, enabled).apply()
+    _settings.update { it.copy(overlayShowNextPrev = enabled) }
   }
 
   fun setCustomFullscreenPlayerEnabled(enabled: Boolean) {

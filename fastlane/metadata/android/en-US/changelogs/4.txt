@@ -1,0 +1,5 @@
+- Modernized floating video player with new vector icons, Fullscreen button, and interactive pinch-to-resize
+- Added Settings toggle to use YouTube's native controls & subtitles inside the floating player (tapping fullscreen opens the app in fullscreen)
+- Fixed Next/Previous controls (disabled by default in floating player Settings)
+- Fixed optional No-Cookie YouTube background overlay playback
+- Fixed lag, slow Download/Files button response, and downward-shifted dialogs on Android 17 & Samsung One UI

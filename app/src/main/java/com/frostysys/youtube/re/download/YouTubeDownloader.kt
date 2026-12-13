@@ -138,6 +138,10 @@ class YouTubeDownloader(private val context: Context) {
   }
 
   fun refreshSavedDownloads() {
+    queueScope.launch { refreshSavedDownloadsInternal() }
+  }
+
+  private fun refreshSavedDownloadsInternal() {
     val collected = mutableListOf<SavedDownloadItem>()
     val seenNames = HashSet<String>()
 

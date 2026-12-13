@@ -23,6 +23,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -31,6 +32,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -43,10 +45,12 @@ import android.widget.Toast
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.frostysys.youtube.re.MainActivity
+import com.frostysys.youtube.re.R
 import com.frostysys.youtube.re.model.PlaybackState
 import com.frostysys.youtube.re.model.SavedDownloadItem
 import com.frostysys.youtube.re.webview.BackgroundPlayWebView
 import com.frostysys.youtube.re.webview.SharedWebViewHost
+import com.frostysys.youtube.re.webview.YouTubeJsBridge
 import com.frostysys.youtube.re.webview.YouTubeOptimizationScripts
 import java.io.File
 import java.util.Locale
@@ -58,15 +62,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
 /**
- * Custom system-level floating video player built on [WindowManager] (`SYSTEM_ALERT_WINDOW`).
+ * Modern system-level floating video player built on [WindowManager] (`SYSTEM_ALERT_WINDOW`).
  *
- * - Reparents the live [BackgroundPlayWebView] from [SharedWebViewHost] with ancestor-untransform
- *   full-bleed video framing and a transition auto-resume guard so regular videos and Shorts play
- *   continuously over other apps without reloading or auto-pausing.
- * - Syncs Play/Pause, seek, time, progress, and notification state directly with the live HTML5
- *   `<video>` element (single source of truth, zero double-toggles).
- * - Supports downloaded offline files via [TextureView] + [MediaPlayer], rounded corners,
- *   drag-to-move, 3-step resize, expand back to app, and audio-only background mode.
+ * - Supports interactive pinch-to-resize ([ScaleGestureDetector]), smooth drag positioning,
+ *   rounded corners, and modern custom Material-Rounded vector icons.
+ * - Supports both Custom Floating Controls mode and Native YouTube Controls mode (for subtitles,
+ *   quality, and native player controls; tapping YouTube's fullscreen button opens the app
+ *   directly in fullscreen).
+ * - Supports privacy-enhanced No-Cookie YouTube embeds (`youtube-nocookie.com`) and offline
+ *   local media playback via [TextureView] + [MediaPlayer].
  */
 class FloatingOverlayService : Service() {
 
@@ -85,6 +89,8 @@ class FloatingOverlayService : Service() {
     const val EXTRA_VIDEO_HEIGHT = "extra_video_height"
     const val EXTRA_FORCE_YOUT_DASH = "extra_force_yout_dash"
     const val EXTRA_AUTO_RESUME = "extra_auto_resume"
+    const val EXTRA_USE_CUSTOM_CONTROLS = "extra_use_custom_controls"
+    const val EXTRA_SHOW_NEXT_PREV = "extra_show_next_prev"
 
     const val EXTRA_LOCAL_URI = "extra_local_uri"
     const val EXTRA_LOCAL_PATH = "extra_local_path"
@@ -92,6 +98,7 @@ class FloatingOverlayService : Service() {
 
     const val EXTRA_EXPAND_LOCAL_URI = "extra_expand_local_uri"
     const val EXTRA_EXPAND_LOCAL_POS_MS = "extra_expand_local_pos_ms"
+    const val EXTRA_ENTER_FULLSCREEN = "extra_enter_fullscreen"
 
     private val _isOverlayRunning = MutableStateFlow(false)
     val isOverlayRunning: StateFlow<Boolean> = _isOverlayRunning.asStateFlow()
@@ -155,6 +162,8 @@ class FloatingOverlayService : Service() {
       videoHeight: Int,
       forceYoutDash: Boolean,
       autoResume: Boolean = true,
+      useCustomControls: Boolean = true,
+      showNextPrev: Boolean = false,
     ) {
       val intent =
         Intent(context, FloatingOverlayService::class.java).apply {
@@ -167,6 +176,8 @@ class FloatingOverlayService : Service() {
           putExtra(EXTRA_VIDEO_HEIGHT, videoHeight)
           putExtra(EXTRA_FORCE_YOUT_DASH, forceYoutDash)
           putExtra(EXTRA_AUTO_RESUME, autoResume)
+          putExtra(EXTRA_USE_CUSTOM_CONTROLS, useCustomControls)
+          putExtra(EXTRA_SHOW_NEXT_PREV, showNextPrev)
         }
       startServiceCompat(context, intent)
     }
@@ -208,10 +219,6 @@ class FloatingOverlayService : Service() {
       }
     }
 
-    /**
-     * Handles notification Play/Pause when the overlay service (visual or audio-only) is active,
-     * ensuring a single source of truth without double-toggling.
-     */
     fun handleTransportPlayPause(): Boolean {
       val inst = activeInstance ?: return false
       inst.mainHandler.post { inst.togglePlayPause() }
@@ -249,7 +256,7 @@ class FloatingOverlayService : Service() {
 
   private enum class OverlayMode {
     WEB_REPARENTED,
-    WEB_YOUT_DASH,
+    WEB_NO_COOKIE,
     LOCAL_MEDIA,
   }
 
@@ -263,13 +270,17 @@ class FloatingOverlayService : Service() {
   private var timeTextView: TextView? = null
   private var playPauseIcon: ImageView? = null
   private var progressBar: ProgressBar? = null
+  private var scaleBadgeView: TextView? = null
   private var windowParams: WindowManager.LayoutParams? = null
 
   private var mode: OverlayMode = OverlayMode.WEB_REPARENTED
   private var isAudioOnly: Boolean = false
   private var isShorts: Boolean = false
   private var videoAspectRatio: Float = 16f / 9f
-  private var sizeStep: Int = 1 // 0 = compact, 1 = medium, 2 = large
+  private var useCustomControls: Boolean = true
+  private var showNextPrevControls: Boolean = false
+  private var userPinchedWidthPx: Int? = null
+  private var baseDefaultWidthPx: Int = 0
   private var hudVisible: Boolean = true
 
   private var activeTitle: String = "YouTube!"
@@ -291,9 +302,15 @@ class FloatingOverlayService : Service() {
   private var localIsPrepared: Boolean = false
 
   private val hideHudRunnable = Runnable {
-    if (isCurrentlyPlaying) {
+    if (isCurrentlyPlaying && useCustomControls) {
       setHudVisible(false)
     }
+  }
+
+  private val hideScaleBadgeRunnable = Runnable {
+    scaleBadgeView?.animate()?.alpha(0f)?.setDuration(220L)?.withEndAction {
+      scaleBadgeView?.visibility = View.GONE
+    }?.start()
   }
 
   private val autoResumeRunnables = mutableListOf<Runnable>()
@@ -345,6 +362,7 @@ class FloatingOverlayService : Service() {
     }
 
     cancelAutoResumeChecks()
+    userPinchedWidthPx = null
 
     when (action) {
       ACTION_START_LOCAL -> {
@@ -355,6 +373,8 @@ class FloatingOverlayService : Service() {
         localStartPositionMs = intent.getIntExtra(EXTRA_LOCAL_START_MS, 0)
         isShorts = false
         videoAspectRatio = 16f / 9f
+        useCustomControls = true
+        showNextPrevControls = false
         isCurrentlyPlaying = true
         userExplicitlyPaused = false
         mode = OverlayMode.LOCAL_MEDIA
@@ -369,8 +389,10 @@ class FloatingOverlayService : Service() {
         isShorts = intent?.getBooleanExtra(EXTRA_IS_SHORTS, false) ?: false
         val w = intent?.getIntExtra(EXTRA_VIDEO_WIDTH, if (isShorts) 9 else 16) ?: 16
         val h = intent?.getIntExtra(EXTRA_VIDEO_HEIGHT, if (isShorts) 16 else 9) ?: 9
-        val forceYoutDash = intent?.getBooleanExtra(EXTRA_FORCE_YOUT_DASH, false) ?: false
+        val forceNoCookie = intent?.getBooleanExtra(EXTRA_FORCE_YOUT_DASH, false) ?: false
         val autoResume = intent?.getBooleanExtra(EXTRA_AUTO_RESUME, true) ?: true
+        useCustomControls = intent?.getBooleanExtra(EXTRA_USE_CUSTOM_CONTROLS, true) ?: true
+        showNextPrevControls = intent?.getBooleanExtra(EXTRA_SHOW_NEXT_PREV, false) ?: false
         isCurrentlyPlaying = autoResume
         userExplicitlyPaused = !autoResume
         lastAutoRecoveryAtMs = 0L
@@ -382,8 +404,8 @@ class FloatingOverlayService : Service() {
             videoHeight = h,
           )
         mode =
-          if (forceYoutDash || SharedWebViewHost.getWebViewOrNull() == null) {
-            OverlayMode.WEB_YOUT_DASH
+          if (forceNoCookie || SharedWebViewHost.getWebViewOrNull() == null) {
+            OverlayMode.WEB_NO_COOKIE
           } else {
             OverlayMode.WEB_REPARENTED
           }
@@ -420,40 +442,45 @@ class FloatingOverlayService : Service() {
       @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
     }
 
+  private fun computeBoundsForWidth(desiredWidthPx: Int): Pair<Int, Int> {
+    val dm = resources.displayMetrics
+    val screenW = dm.widthPixels
+    val screenH = dm.heightPixels
+    val vertical = isShorts || videoAspectRatio < 0.85f
+    val minW = if (vertical) dp(128) else dp(164)
+    val maxW =
+      if (vertical) (screenW * 0.72f).roundToInt().coerceAtLeast(dp(180))
+      else (screenW * 0.96f).roundToInt().coerceAtLeast(dp(220))
+    val maxH = (screenH * if (vertical) 0.72f else 0.56f).roundToInt()
+    val ratio = if (vertical) videoAspectRatio.coerceIn(0.45f, 0.82f) else videoAspectRatio.coerceIn(1.22f, 2.25f)
+
+    var w = desiredWidthPx.coerceIn(minW, maxW)
+    var h = (w / ratio).roundToInt()
+    if (h > maxH) {
+      h = maxH
+      w = (h * ratio).roundToInt().coerceIn(minW, maxW)
+    }
+    return w to h.coerceAtLeast(dp(100))
+  }
+
   private fun computeWindowDimensions(): Pair<Int, Int> {
     val dm = resources.displayMetrics
     val screenW = dm.widthPixels
     val screenH = dm.heightPixels
     val isDeviceLandscape = screenW > screenH
+    val vertical = isShorts || videoAspectRatio < 0.85f
 
-    val widthPx: Int
-    val heightPx: Int
-    if (isShorts || videoAspectRatio < 0.85f) {
-      val fraction =
-        when (sizeStep) {
-          0 -> if (isDeviceLandscape) 0.20f else 0.34f
-          2 -> if (isDeviceLandscape) 0.34f else 0.56f
-          else -> if (isDeviceLandscape) 0.26f else 0.44f
-        }
-      widthPx = (screenW * fraction).roundToInt().coerceIn(dp(130), dp(265))
-      heightPx =
-        (widthPx / videoAspectRatio.coerceIn(0.45f, 0.8f))
-          .roundToInt()
-          .coerceAtMost((screenH * 0.62f).roundToInt())
-    } else {
-      val fraction =
-        when (sizeStep) {
-          0 -> if (isDeviceLandscape) 0.36f else 0.58f
-          2 -> if (isDeviceLandscape) 0.62f else 0.92f
-          else -> if (isDeviceLandscape) 0.48f else 0.76f
-        }
-      widthPx = (screenW * fraction).roundToInt().coerceIn(dp(200), (screenW * 0.94f).roundToInt())
-      heightPx =
-        (widthPx / videoAspectRatio.coerceIn(1.25f, 2.2f))
-          .roundToInt()
-          .coerceIn(dp(116), (screenH * 0.48f).roundToInt())
-    }
-    return widthPx to heightPx
+    val defaultFraction =
+      if (vertical) {
+        if (isDeviceLandscape) 0.26f else 0.44f
+      } else {
+        if (isDeviceLandscape) 0.48f else 0.78f
+      }
+    val defaultW = (screenW * defaultFraction).roundToInt()
+    baseDefaultWidthPx = computeBoundsForWidth(defaultW).first
+
+    val targetW = userPinchedWidthPx ?: defaultW
+    return computeBoundsForWidth(targetW)
   }
 
   private fun showVisualOverlay() {
@@ -502,7 +529,6 @@ class FloatingOverlayService : Service() {
         return
       }
 
-    // Resume WebView AFTER window attachment so Chromium never pauses video on window switch
     if (mode == OverlayMode.WEB_REPARENTED) {
       val liveWv = SharedWebViewHost.getWebViewOrNull()
       if (liveWv != null) {
@@ -512,20 +538,27 @@ class FloatingOverlayService : Service() {
       }
     }
 
-    setHudVisible(true)
-    updatePlayPauseIcon(isCurrentlyPlaying)
-    if (isCurrentlyPlaying) {
-      scheduleAutoHideHud()
+    if (useCustomControls || mode == OverlayMode.LOCAL_MEDIA) {
+      setHudVisible(true, animate = false)
+      updatePlayPauseIcon(isCurrentlyPlaying)
+      if (isCurrentlyPlaying) {
+        scheduleAutoHideHud()
+      }
     }
   }
 
   private fun applyOverlayWebLayoutAndResumeGuard(wv: BackgroundPlayWebView) {
+    val keepNative = !useCustomControls && mode != OverlayMode.LOCAL_MEDIA
+    SharedWebViewHost.overlayKeepNativeControls = keepNative
+    SharedWebViewHost.onOverlayNativeFullscreenCallback = {
+      mainHandler.post { expandBackToApp(enterFullscreen = true) }
+    }
     val script =
       if (!userExplicitlyPaused) {
-        "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true); " +
+        "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true, $keepNative); " +
           "if (window.__ytLiteProtectOverlayPlayback) window.__ytLiteProtectOverlayPlayback(3200);"
       } else {
-        "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true); " +
+        "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true, $keepNative); " +
           "if (window.__ytLiteGetState) window.__ytLiteGetState();"
       }
     wv.post {
@@ -536,14 +569,14 @@ class FloatingOverlayService : Service() {
 
     if (!userExplicitlyPaused) {
       cancelAutoResumeChecks()
-      listOf(180L, 520L, 1050L).forEach { delayMs ->
+      listOf(200L, 560L, 1100L).forEach { delayMs ->
         val r = Runnable {
           if (userExplicitlyPaused || activeInstance !== this) return@Runnable
           val target = activeWebView() ?: return@Runnable
           target.onResume()
           target.resumeTimers()
           target.evaluateJavascript(
-            "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true); " +
+            "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true, $keepNative); " +
               "if (window.__ytLiteProtectOverlayPlayback) window.__ytLiteProtectOverlayPlayback(2000);",
           ) { raw ->
             applyWebStateJson(raw)
@@ -562,17 +595,17 @@ class FloatingOverlayService : Service() {
 
   @SuppressLint("ClickableViewAccessibility")
   private fun buildOverlayViewTree(): FrameLayout {
-    val cornerRadiusPx = dp(20).toFloat()
+    val cornerRadiusPx = dp(22).toFloat()
 
     val root =
       FrameLayout(this).apply {
         background =
           GradientDrawable().apply {
-            setColor(Color.parseColor("#0D0D0D"))
+            setColor(Color.parseColor("#0B0B0D"))
             cornerRadius = cornerRadiusPx
-            setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+            setStroke(dp(1), Color.parseColor("#38FFFFFF"))
           }
-        elevation = dp(12).toFloat()
+        elevation = dp(14).toFloat()
         outlineProvider =
           object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
@@ -594,7 +627,150 @@ class FloatingOverlayService : Service() {
     videoHostFrame = videoHost
     root.addView(videoHost)
 
-    // Gesture capture overlay over video surface (drag, tap to toggle HUD, long-press for audio-only)
+    val nativeControlsMode = !useCustomControls && mode != OverlayMode.LOCAL_MEDIA
+
+    if (nativeControlsMode) {
+      buildNativeControlsChrome(root)
+    } else {
+      buildCustomModernHud(root)
+    }
+
+    // Live interactive scale indicator pill shown during pinch-to-resize
+    val badge =
+      TextView(this).apply {
+        text = "100%"
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setTypeface(typeface, Typeface.BOLD)
+        setPadding(dp(12), dp(5), dp(12), dp(5))
+        background =
+          GradientDrawable().apply {
+            setColor(Color.parseColor("#CC141418"))
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+          }
+        visibility = View.GONE
+        alpha = 0f
+        layoutParams =
+          FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER,
+          )
+      }
+    scaleBadgeView = badge
+    root.addView(badge)
+
+    return root
+  }
+
+  @SuppressLint("ClickableViewAccessibility")
+  private fun buildNativeControlsChrome(root: FrameLayout) {
+    // Sleek compact top drag/pinch/action bar so YouTube's own controls & subtitles below stay 100% interactive
+    val topBar =
+      LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(10), dp(4), dp(6), dp(4))
+        background =
+          GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#CC0A0A0C"), Color.parseColor("#000A0A0C")),
+          )
+        layoutParams =
+          FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(36),
+            Gravity.TOP,
+          )
+      }
+    attachDragPinchTouchListener(topBar, toggleHudOnTap = false)
+
+    // Subtle pill grab indicator
+    val dragPill =
+      View(this).apply {
+        background =
+          GradientDrawable().apply {
+            setColor(Color.parseColor("#77FFFFFF"))
+            cornerRadius = dp(3).toFloat()
+          }
+        layoutParams =
+          LinearLayout.LayoutParams(dp(26), dp(4)).apply {
+            marginEnd = dp(8)
+          }
+      }
+    topBar.addView(dragPill)
+
+    val titleTv =
+      TextView(this).apply {
+        text = activeTitle
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        setTypeface(typeface, Typeface.BOLD)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+      }
+    titleTextView = titleTv
+    topBar.addView(titleTv)
+
+    topBar.addView(
+      createModernIconButton(
+        iconRes = R.drawable.ic_overlay_headphones,
+        desc = "Background audio only",
+        sizeDp = 30,
+      ) {
+        enterAudioOnlyMode()
+      }
+    )
+
+    topBar.addView(
+      createModernIconButton(
+        iconRes = R.drawable.ic_overlay_fullscreen,
+        desc = "Open in fullscreen",
+        sizeDp = 30,
+      ) {
+        expandBackToApp(enterFullscreen = true)
+      }
+    )
+
+    topBar.addView(
+      createModernIconButton(
+        iconRes = R.drawable.ic_overlay_close,
+        desc = "Close overlay",
+        sizeDp = 30,
+      ) {
+        stopEverythingAndShutdown()
+      }
+    )
+    root.addView(topBar)
+
+    // Subtle bottom-right interactive resize handle for single-finger drag resize in Native Controls mode
+    val resizeGrip =
+      ImageView(this).apply {
+        setImageResource(R.drawable.ic_overlay_resize)
+        contentDescription = "Drag to resize overlay"
+        setColorFilter(Color.parseColor("#CCFFFFFF"))
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val pad = dp(5)
+        setPadding(pad, pad, pad, pad)
+        background =
+          GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#77101014"))
+          }
+        layoutParams =
+          FrameLayout.LayoutParams(dp(26), dp(26), Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, dp(6), dp(6))
+          }
+      }
+    attachCornerResizeTouchListener(resizeGrip)
+    root.addView(resizeGrip)
+  }
+
+  @SuppressLint("ClickableViewAccessibility")
+  private fun buildCustomModernHud(root: FrameLayout) {
+    // Full-surface gesture layer (drag, pinch-to-resize, tap to toggle HUD, long-press for audio-only)
     val gestureLayer =
       View(this).apply {
         layoutParams =
@@ -604,10 +780,10 @@ class FloatingOverlayService : Service() {
           )
         setBackgroundColor(Color.TRANSPARENT)
       }
-    attachDragAndTapTouchListener(gestureLayer)
+    attachDragPinchTouchListener(gestureLayer, toggleHudOnTap = true)
     root.addView(gestureLayer)
 
-    // HUD Controls Layer
+    // Modern HUD Controls Layer with sleek top/bottom gradient scrims
     val hud =
       FrameLayout(this).apply {
         layoutParams =
@@ -615,16 +791,21 @@ class FloatingOverlayService : Service() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
           )
-        setBackgroundColor(Color.parseColor("#6E000000"))
+        setBackgroundColor(Color.parseColor("#3D000000"))
       }
-    attachDragAndTapTouchListener(hud)
+    attachDragPinchTouchListener(hud, toggleHudOnTap = true)
 
-    // Top bar: Title + Resize + Audio-Only + Expand + Close
+    // Top bar with subtle gradient: Title + Audio-Only + Fullscreen + Close
     val topBar =
       LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(10), dp(6), dp(6), dp(4))
+        setPadding(dp(12), dp(8), dp(8), dp(12))
+        background =
+          GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#CC08080A"), Color.parseColor("#0008080A")),
+          )
         layoutParams =
           FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -637,7 +818,7 @@ class FloatingOverlayService : Service() {
       TextView(this).apply {
         text = activeTitle
         setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         setTypeface(typeface, Typeface.BOLD)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
@@ -647,19 +828,8 @@ class FloatingOverlayService : Service() {
     topBar.addView(titleTv)
 
     topBar.addView(
-      createIconButton(
-        iconRes = android.R.drawable.ic_menu_crop,
-        desc = "Resize overlay",
-        sizeDp = 32,
-      ) {
-        cycleOverlaySize()
-        if (isCurrentlyPlaying) scheduleAutoHideHud()
-      }
-    )
-
-    topBar.addView(
-      createIconButton(
-        iconRes = android.R.drawable.ic_lock_silent_mode_off,
+      createModernIconButton(
+        iconRes = R.drawable.ic_overlay_headphones,
         desc = "Background audio only",
         sizeDp = 32,
       ) {
@@ -668,18 +838,18 @@ class FloatingOverlayService : Service() {
     )
 
     topBar.addView(
-      createIconButton(
-        iconRes = android.R.drawable.ic_menu_revert,
-        desc = "Open in app",
+      createModernIconButton(
+        iconRes = R.drawable.ic_overlay_fullscreen,
+        desc = "Open in fullscreen",
         sizeDp = 32,
       ) {
-        expandBackToApp()
+        expandBackToApp(enterFullscreen = true)
       }
     )
 
     topBar.addView(
-      createIconButton(
-        iconRes = android.R.drawable.ic_menu_close_clear_cancel,
+      createModernIconButton(
+        iconRes = R.drawable.ic_overlay_close,
         desc = "Close overlay",
         sizeDp = 32,
       ) {
@@ -688,7 +858,7 @@ class FloatingOverlayService : Service() {
     )
     hud.addView(topBar)
 
-    // Center row: Rewind 10s, Play/Pause, Forward 10s
+    // Center transport cluster: [Optional Prev] + Rewind 10s + Play/Pause + Forward 10s + [Optional Next]
     val centerRow =
       LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -701,12 +871,27 @@ class FloatingOverlayService : Service() {
           )
       }
 
+    if (showNextPrevControls && mode != OverlayMode.LOCAL_MEDIA) {
+      val prevBtn =
+        createGlassCircleControl(
+          iconRes = R.drawable.ic_overlay_skip_previous,
+          desc = "Previous video",
+          circleDp = 34,
+          bgColor = Color.parseColor("#88141418"),
+        ) {
+          triggerPrevVideo()
+          if (isCurrentlyPlaying) scheduleAutoHideHud()
+        }
+      (prevBtn.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+      centerRow.addView(prevBtn)
+    }
+
     centerRow.addView(
-      createCircleControl(
-        iconRes = android.R.drawable.ic_media_rew,
-        desc = "Rewind 10s",
+      createGlassCircleControl(
+        iconRes = R.drawable.ic_overlay_replay_10,
+        desc = "Rewind 10 seconds",
         circleDp = 40,
-        bgColor = Color.parseColor("#99000000"),
+        bgColor = Color.parseColor("#99141418"),
       ) {
         seekBySeconds(-10)
         if (isCurrentlyPlaying) scheduleAutoHideHud()
@@ -714,39 +899,61 @@ class FloatingOverlayService : Service() {
     )
 
     val playBtn =
-      createCircleControl(
+      createGlassCircleControl(
         iconRes =
-          if (isCurrentlyPlaying) android.R.drawable.ic_media_pause
-          else android.R.drawable.ic_media_play,
+          if (isCurrentlyPlaying) R.drawable.ic_overlay_pause else R.drawable.ic_overlay_play,
         desc = "Play or pause",
-        circleDp = 50,
+        circleDp = 52,
         bgColor = Color.parseColor("#FF0033"),
+        strokeColor = Color.parseColor("#55FFFFFF"),
       ) {
         togglePlayPause()
       }
     (playBtn.layoutParams as LinearLayout.LayoutParams).setMargins(dp(12), 0, dp(12), 0)
+    playBtn.elevation = dp(6).toFloat()
     playPauseIcon = playBtn
     centerRow.addView(playBtn)
 
     centerRow.addView(
-      createCircleControl(
-        iconRes = android.R.drawable.ic_media_ff,
-        desc = "Forward 10s",
+      createGlassCircleControl(
+        iconRes = R.drawable.ic_overlay_forward_10,
+        desc = "Forward 10 seconds",
         circleDp = 40,
-        bgColor = Color.parseColor("#99000000"),
+        bgColor = Color.parseColor("#99141418"),
       ) {
         seekBySeconds(10)
         if (isCurrentlyPlaying) scheduleAutoHideHud()
       }
     )
+
+    if (showNextPrevControls && mode != OverlayMode.LOCAL_MEDIA) {
+      val nextBtn =
+        createGlassCircleControl(
+          iconRes = R.drawable.ic_overlay_skip_next,
+          desc = "Next video",
+          circleDp = 34,
+          bgColor = Color.parseColor("#88141418"),
+        ) {
+          triggerNextVideo()
+          if (isCurrentlyPlaying) scheduleAutoHideHud()
+        }
+      (nextBtn.layoutParams as LinearLayout.LayoutParams).marginStart = dp(8)
+      centerRow.addView(nextBtn)
+    }
+
     hud.addView(centerRow)
 
-    // Bottom bar: Prev, Next, Time
+    // Bottom bar with gradient scrim: Clean time readout pill
     val bottomBar =
       LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(8), dp(2), dp(8), dp(6))
+        gravity = Gravity.CENTER_VERTICAL or Gravity.END
+        setPadding(dp(12), dp(10), dp(12), dp(8))
+        background =
+          GradientDrawable(
+            GradientDrawable.Orientation.BOTTOM_TOP,
+            intArrayOf(Color.parseColor("#CC08080A"), Color.parseColor("#0008080A")),
+          )
         layoutParams =
           FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -755,33 +962,10 @@ class FloatingOverlayService : Service() {
           )
       }
 
-    if (mode != OverlayMode.LOCAL_MEDIA) {
-      bottomBar.addView(
-        createIconButton(
-          iconRes = android.R.drawable.ic_media_previous,
-          desc = "Previous video",
-          sizeDp = 30,
-        ) {
-          triggerPrevVideo()
-          if (isCurrentlyPlaying) scheduleAutoHideHud()
-        }
-      )
-      bottomBar.addView(
-        createIconButton(
-          iconRes = android.R.drawable.ic_media_next,
-          desc = "Next video",
-          sizeDp = 30,
-        ) {
-          triggerNextVideo()
-          if (isCurrentlyPlaying) scheduleAutoHideHud()
-        }
-      )
-    }
-
     val timeTv =
       TextView(this).apply {
         text = ""
-        setTextColor(Color.parseColor("#F0F0F0"))
+        setTextColor(Color.parseColor("#F5F5F7"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.END
@@ -810,25 +994,27 @@ class FloatingOverlayService : Service() {
     progress.progressTintList =
       android.content.res.ColorStateList.valueOf(Color.parseColor("#FF0033"))
     progress.progressBackgroundTintList =
-      android.content.res.ColorStateList.valueOf(Color.parseColor("#44FFFFFF"))
+      android.content.res.ColorStateList.valueOf(Color.parseColor("#38FFFFFF"))
     progressBar = progress
     root.addView(progress)
-
-    return root
   }
 
   @SuppressLint("ClickableViewAccessibility")
   private fun attachPressFeedback(view: View) {
     view.setOnTouchListener { v, event ->
       when (event.actionMasked) {
-        MotionEvent.ACTION_DOWN -> v.alpha = 0.6f
-        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.alpha = 1.0f
+        MotionEvent.ACTION_DOWN -> {
+          v.animate().scaleX(0.90f).scaleY(0.90f).alpha(0.75f).setDuration(80L).start()
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(110L).start()
+        }
       }
       false
     }
   }
 
-  private fun createIconButton(
+  private fun createModernIconButton(
     iconRes: Int,
     desc: String,
     sizeDp: Int,
@@ -839,18 +1025,27 @@ class FloatingOverlayService : Service() {
       contentDescription = desc
       setColorFilter(Color.WHITE)
       scaleType = ImageView.ScaleType.CENTER_INSIDE
-      val pad = dp(5)
+      val pad = dp(6)
       setPadding(pad, pad, pad, pad)
-      layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+      background =
+        GradientDrawable().apply {
+          shape = GradientDrawable.OVAL
+          setColor(Color.parseColor("#44141418"))
+        }
+      layoutParams =
+        LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
+          marginStart = dp(4)
+        }
       attachPressFeedback(this)
       setOnClickListener { onClick() }
     }
 
-  private fun createCircleControl(
+  private fun createGlassCircleControl(
     iconRes: Int,
     desc: String,
     circleDp: Int,
     bgColor: Int,
+    strokeColor: Int = Color.parseColor("#2EFFFFFF"),
     onClick: () -> Unit,
   ): ImageView =
     ImageView(this).apply {
@@ -858,20 +1053,96 @@ class FloatingOverlayService : Service() {
       contentDescription = desc
       setColorFilter(Color.WHITE)
       scaleType = ImageView.ScaleType.CENTER_INSIDE
-      val pad = dp(10)
+      val pad = dp(if (circleDp >= 48) 12 else 9)
       setPadding(pad, pad, pad, pad)
       background =
         GradientDrawable().apply {
           shape = GradientDrawable.OVAL
           setColor(bgColor)
+          setStroke(dp(1), strokeColor)
         }
       layoutParams = LinearLayout.LayoutParams(dp(circleDp), dp(circleDp))
       attachPressFeedback(this)
       setOnClickListener { onClick() }
     }
 
+  private fun showScalePercentageBadge(currentWidthPx: Int) {
+    val badge = scaleBadgeView ?: return
+    val base = baseDefaultWidthPx.coerceAtLeast(1)
+    val pct = ((currentWidthPx.toFloat() / base.toFloat()) * 100f).roundToInt().coerceIn(45, 220)
+    badge.text = "$pct%"
+    mainHandler.removeCallbacks(hideScaleBadgeRunnable)
+    if (badge.visibility != View.VISIBLE || badge.alpha < 0.95f) {
+      badge.visibility = View.VISIBLE
+      badge.animate().cancel()
+      badge.alpha = 1f
+    }
+  }
+
+  private fun scheduleHideScaleBadge() {
+    mainHandler.removeCallbacks(hideScaleBadgeRunnable)
+    mainHandler.postDelayed(hideScaleBadgeRunnable, 550L)
+  }
+
+  private fun resizeOverlayCentered(desiredWidthPx: Int) {
+    val lp = windowParams ?: return
+    val root = rootOverlayView ?: return
+    if (isAudioOnly) return
+    val oldW = lp.width
+    val oldH = lp.height
+    val centerX = lp.x + oldW / 2
+    val centerY = lp.y + oldH / 2
+    val (newW, newH) = computeBoundsForWidth(desiredWidthPx)
+    val dm = resources.displayMetrics
+    val maxX = (dm.widthPixels - newW).coerceAtLeast(0)
+    val maxY = (dm.heightPixels - newH).coerceAtLeast(0)
+    lp.width = newW
+    lp.height = newH
+    lp.x = (centerX - newW / 2).coerceIn(0, maxX)
+    lp.y = (centerY - newH / 2).coerceIn(0, maxY)
+    userPinchedWidthPx = newW
+    runCatching { windowManager.updateViewLayout(root, lp) }
+    showScalePercentageBadge(newW)
+  }
+
   @SuppressLint("ClickableViewAccessibility")
-  private fun attachDragAndTapTouchListener(targetView: View) {
+  private fun attachCornerResizeTouchListener(handle: View) {
+    var startRawX = 0f
+    var startWidth = 0
+    handle.setOnTouchListener { _, event ->
+      val lp = windowParams ?: return@setOnTouchListener false
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          startRawX = event.rawX
+          startWidth = lp.width
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          val dx = (event.rawX - startRawX).roundToInt()
+          val (newW, newH) = computeBoundsForWidth(startWidth + dx)
+          val dm = resources.displayMetrics
+          val maxX = (dm.widthPixels - newW).coerceAtLeast(0)
+          val maxY = (dm.heightPixels - newH).coerceAtLeast(0)
+          lp.width = newW
+          lp.height = newH
+          lp.x = lp.x.coerceIn(0, maxX)
+          lp.y = lp.y.coerceIn(0, maxY)
+          userPinchedWidthPx = newW
+          rootOverlayView?.let { root -> runCatching { windowManager.updateViewLayout(root, lp) } }
+          showScalePercentageBadge(newW)
+          true
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          scheduleHideScaleBadge()
+          true
+        }
+        else -> false
+      }
+    }
+  }
+
+  @SuppressLint("ClickableViewAccessibility")
+  private fun attachDragPinchTouchListener(targetView: View, toggleHudOnTap: Boolean) {
     val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
     var downX = 0f
     var downY = 0f
@@ -879,17 +1150,50 @@ class FloatingOverlayService : Service() {
     var startParamY = 0
     var moved = false
     var longPressTriggered = false
+    var pinchInProgress = false
+    var scaleStartWidth = 0f
+    var accumulatedScale = 1f
 
     val longPressRunnable = Runnable {
-      if (!moved) {
+      if (!moved && !pinchInProgress) {
         longPressTriggered = true
         enterAudioOnlyMode()
       }
     }
 
+    val scaleDetector =
+      ScaleGestureDetector(
+        this,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+          override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            val lp = windowParams ?: return false
+            pinchInProgress = true
+            moved = true
+            mainHandler.removeCallbacks(longPressRunnable)
+            scaleStartWidth = lp.width.toFloat()
+            accumulatedScale = 1f
+            return true
+          }
+
+          override fun onScale(detector: ScaleGestureDetector): Boolean {
+            accumulatedScale = (accumulatedScale * detector.scaleFactor).coerceIn(0.45f, 2.4f)
+            val targetW = (scaleStartWidth * accumulatedScale).roundToInt()
+            resizeOverlayCentered(targetW)
+            return true
+          }
+
+          override fun onScaleEnd(detector: ScaleGestureDetector) {
+            scheduleHideScaleBadge()
+          }
+        },
+      )
+
     targetView.setOnTouchListener { _, event ->
       val lp = windowParams ?: return@setOnTouchListener false
       val root = rootOverlayView ?: return@setOnTouchListener false
+
+      scaleDetector.onTouchEvent(event)
+
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
           downX = event.rawX
@@ -898,10 +1202,20 @@ class FloatingOverlayService : Service() {
           startParamY = lp.y
           moved = false
           longPressTriggered = false
+          pinchInProgress = false
           mainHandler.postDelayed(longPressRunnable, 650L)
           true
         }
+        MotionEvent.ACTION_POINTER_DOWN -> {
+          pinchInProgress = true
+          moved = true
+          mainHandler.removeCallbacks(longPressRunnable)
+          true
+        }
         MotionEvent.ACTION_MOVE -> {
+          if (pinchInProgress || scaleDetector.isInProgress || event.pointerCount > 1) {
+            return@setOnTouchListener true
+          }
           val dx = event.rawX - downX
           val dy = event.rawY - downY
           if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
@@ -918,16 +1232,34 @@ class FloatingOverlayService : Service() {
           }
           true
         }
+        MotionEvent.ACTION_POINTER_UP -> {
+          // Reset single-finger anchor when second finger lifts so window doesn't jump
+          if (event.pointerCount <= 2) {
+            val remainIdx = if (event.actionIndex == 0) 1 else 0
+            if (remainIdx < event.pointerCount) {
+              downX = event.rawX
+              downY = event.rawY
+              startParamX = lp.x
+              startParamY = lp.y
+            }
+          }
+          true
+        }
         MotionEvent.ACTION_UP -> {
           mainHandler.removeCallbacks(longPressRunnable)
-          if (!moved && !longPressTriggered) {
-            setHudVisible(!hudVisible)
+          if (pinchInProgress) {
+            pinchInProgress = false
+            scheduleHideScaleBadge()
+          } else if (toggleHudOnTap && !moved && !longPressTriggered) {
+            setHudVisible(!hudVisible, animate = true)
             if (hudVisible && isCurrentlyPlaying) scheduleAutoHideHud()
           }
           true
         }
         MotionEvent.ACTION_CANCEL -> {
           mainHandler.removeCallbacks(longPressRunnable)
+          pinchInProgress = false
+          scheduleHideScaleBadge()
           true
         }
         else -> false
@@ -952,12 +1284,12 @@ class FloatingOverlayService : Service() {
             ),
           )
         } else {
-          mode = OverlayMode.WEB_YOUT_DASH
-          attachDedicatedYoutDashWebView(host)
+          mode = OverlayMode.WEB_NO_COOKIE
+          attachDedicatedNoCookieWebView(host)
         }
       }
-      OverlayMode.WEB_YOUT_DASH -> {
-        attachDedicatedYoutDashWebView(host)
+      OverlayMode.WEB_NO_COOKIE -> {
+        attachDedicatedNoCookieWebView(host)
       }
       OverlayMode.LOCAL_MEDIA -> {
         attachLocalTexturePlayer(host)
@@ -966,15 +1298,20 @@ class FloatingOverlayService : Service() {
   }
 
   @SuppressLint("SetJavaScriptEnabled")
-  private fun attachDedicatedYoutDashWebView(host: FrameLayout) {
-    val targetUrl = YouTubeOptimizationScripts.toYoutDashOverlayUrl(activeWatchUrl, activeVideoId)
+  private fun attachDedicatedNoCookieWebView(host: FrameLayout) {
+    val keepNative = !useCustomControls
+    val targetUrl =
+      YouTubeOptimizationScripts.toNoCookieEmbedUrl(
+        url = activeWatchUrl,
+        videoIdFallback = activeVideoId,
+        showControls = keepNative,
+      )
     val wv =
       BackgroundPlayWebView(applicationContext).apply {
         keepBackgroundAudioAlive = true
         setLayerType(View.LAYER_TYPE_HARDWARE, null)
         setBackgroundColor(Color.BLACK)
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         settings.apply {
           javaScriptEnabled = true
           domStorageEnabled = true
@@ -984,20 +1321,49 @@ class FloatingOverlayService : Service() {
           mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
           userAgentString = userAgentString.replace("; wv", "")
         }
+        addJavascriptInterface(
+          YouTubeJsBridge(
+            onMetadata = { payload ->
+              post {
+                runCatching { applyParsedWebState(JSONObject(payload)) }
+              }
+            },
+            onNavigateUrl = { url -> post { loadUrl(url) } },
+            onOverlayFullscreenRequested = {
+              post { expandBackToApp(enterFullscreen = true) }
+            },
+          ),
+          "YtLiteBridge",
+        )
+        webChromeClient =
+          object : WebChromeClient() {
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+              runCatching { callback?.onCustomViewHidden() }
+              mainHandler.post { expandBackToApp(enterFullscreen = true) }
+            }
+          }
         webViewClient =
           object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
               super.onPageFinished(view, url)
               view?.evaluateJavascript(YouTubeOptimizationScripts.CORE_INJECTION_JS, null)
+              val protectJs =
+                if (!userExplicitlyPaused) {
+                  "if (window.__ytLiteProtectOverlayPlayback) window.__ytLiteProtectOverlayPlayback(3200);"
+                } else {
+                  "if (window.__ytLiteGetState) window.__ytLiteGetState();"
+                }
               view?.evaluateJavascript(
-                "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true); " +
-                  "if (window.__ytLiteProtectOverlayPlayback) window.__ytLiteProtectOverlayPlayback(3000);",
+                "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(true, $keepNative); $protectJs",
               ) { raw ->
                 applyWebStateJson(raw)
               }
             }
           }
-        loadUrl(targetUrl)
+        loadUrl(
+          targetUrl,
+          mapOf("Referer" to "https://www.youtube-nocookie.com/"),
+        )
       }
     dedicatedOverlayWebView = wv
     host.addView(
@@ -1071,7 +1437,7 @@ class FloatingOverlayService : Service() {
             if (vw > 0 && vh > 0) {
               videoAspectRatio = vw.toFloat() / vh.toFloat()
               isShorts = vh > vw
-              applyCurrentSizeStepLayout()
+              applyCurrentDimensionsLayout()
             }
             if (localStartPositionMs > 0 && localStartPositionMs < player.duration) {
               player.seekTo(localStartPositionMs)
@@ -1087,7 +1453,7 @@ class FloatingOverlayService : Service() {
             isCurrentlyPlaying = false
             syncLocalPlaybackNotification()
             updatePlayPauseIcon(false)
-            setHudVisible(true)
+            setHudVisible(true, animate = true)
           }
           prepareAsync()
         }
@@ -1104,7 +1470,6 @@ class FloatingOverlayService : Service() {
 
     removeCurrentWindowViewOnly()
 
-    // Keep a 1x1 non-touchable transparent window holding the WebView so Chromium keeps decoding audio
     if (mode != OverlayMode.LOCAL_MEDIA && liveWv != null) {
       val tinyHost =
         FrameLayout(this).apply {
@@ -1138,12 +1503,7 @@ class FloatingOverlayService : Service() {
     Toast.makeText(this, "Playing audio in background", Toast.LENGTH_SHORT).show()
   }
 
-  private fun cycleOverlaySize() {
-    sizeStep = (sizeStep + 1) % 3
-    applyCurrentSizeStepLayout()
-  }
-
-  private fun applyCurrentSizeStepLayout() {
+  private fun applyCurrentDimensionsLayout() {
     val lp = windowParams ?: return
     val root = rootOverlayView ?: return
     if (isAudioOnly) return
@@ -1156,14 +1516,32 @@ class FloatingOverlayService : Service() {
     runCatching { windowManager.updateViewLayout(root, lp) }
   }
 
-  private fun setHudVisible(visible: Boolean) {
+  private fun setHudVisible(visible: Boolean, animate: Boolean = true) {
     hudVisible = visible
-    hudContainer?.visibility = if (visible) View.VISIBLE else View.GONE
+    val hud = hudContainer ?: return
+    if (!animate) {
+      hud.animate().cancel()
+      hud.alpha = if (visible) 1f else 0f
+      hud.visibility = if (visible) View.VISIBLE else View.GONE
+      return
+    }
+    if (visible) {
+      hud.visibility = View.VISIBLE
+      hud.animate().cancel()
+      hud.animate().alpha(1f).setDuration(170L).start()
+    } else {
+      hud.animate().cancel()
+      hud.animate().alpha(0f).setDuration(190L).withEndAction {
+        if (!hudVisible) {
+          hud.visibility = View.GONE
+        }
+      }.start()
+    }
   }
 
   private fun scheduleAutoHideHud() {
     mainHandler.removeCallbacks(hideHudRunnable)
-    if (isCurrentlyPlaying) {
+    if (isCurrentlyPlaying && useCustomControls) {
       mainHandler.postDelayed(hideHudRunnable, 3200L)
     }
   }
@@ -1171,7 +1549,7 @@ class FloatingOverlayService : Service() {
   private fun updatePlayPauseIcon(playing: Boolean) {
     isCurrentlyPlaying = playing
     playPauseIcon?.setImageResource(
-      if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+      if (playing) R.drawable.ic_overlay_pause else R.drawable.ic_overlay_play
     )
     if (!playing) {
       mainHandler.removeCallbacks(hideHudRunnable)
@@ -1181,7 +1559,7 @@ class FloatingOverlayService : Service() {
   private fun activeWebView(): BackgroundPlayWebView? =
     when (mode) {
       OverlayMode.WEB_REPARENTED -> SharedWebViewHost.getWebViewOrNull()
-      OverlayMode.WEB_YOUT_DASH -> dedicatedOverlayWebView
+      OverlayMode.WEB_NO_COOKIE -> dedicatedOverlayWebView
       OverlayMode.LOCAL_MEDIA -> null
     }
 
@@ -1202,7 +1580,7 @@ class FloatingOverlayService : Service() {
         }.getOrDefault(false)
       userExplicitlyPaused = !nowPlaying
       updatePlayPauseIcon(nowPlaying)
-      if (nowPlaying) scheduleAutoHideHud() else setHudVisible(true)
+      if (nowPlaying) scheduleAutoHideHud() else setHudVisible(true, animate = true)
       syncLocalPlaybackNotification()
       return
     }
@@ -1212,7 +1590,6 @@ class FloatingOverlayService : Service() {
     lastAutoRecoveryAtMs = 0L
     wv.onResume()
     wv.resumeTimers()
-    // Single source of truth: toggle HTML5 <video> ONCE and read back its real state
     wv.evaluateJavascript(
       "if (window.__ytLiteTogglePlayPause) window.__ytLiteTogglePlayPause();",
     ) { raw ->
@@ -1221,7 +1598,7 @@ class FloatingOverlayService : Service() {
         val nowPlaying = obj.optBoolean("isPlaying", !isCurrentlyPlaying)
         userExplicitlyPaused = !nowPlaying
         applyParsedWebState(obj)
-        if (nowPlaying) scheduleAutoHideHud() else setHudVisible(true)
+        if (nowPlaying) scheduleAutoHideHud() else setHudVisible(true, animate = true)
       }
     }
   }
@@ -1337,12 +1714,11 @@ class FloatingOverlayService : Service() {
         userExplicitlyPaused = true
         effectivePlaying = false
         updatePlayPauseIcon(false)
-        setHudVisible(true)
+        setHudVisible(true, animate = true)
       } else if (playing) {
         consecutivePausedPolls = 0
         updatePlayPauseIcon(true)
       } else if (!userExplicitlyPaused && !hasError && mode != OverlayMode.LOCAL_MEDIA) {
-        // Recover automatically if Chromium/YouTube attempted an involuntary pause during overlay play
         consecutivePausedPolls++
         val now = SystemClock.elapsedRealtime()
         if (now - lastAutoRecoveryAtMs >= 800L) {
@@ -1377,13 +1753,12 @@ class FloatingOverlayService : Service() {
         0
       }
 
-    // Dynamically adjust overlay shape if video changed between Shorts and landscape
     val computedRatio =
       YouTubeOptimizationScripts.computeVideoAspectRatio(newIsShorts, vw, vh)
     if (!isAudioOnly && (newIsShorts != isShorts || abs(computedRatio - videoAspectRatio) > 0.22f)) {
       isShorts = newIsShorts
       videoAspectRatio = computedRatio
-      applyCurrentSizeStepLayout()
+      applyCurrentDimensionsLayout()
     }
 
     BackgroundMediaController.updateNotification(
@@ -1416,13 +1791,16 @@ class FloatingOverlayService : Service() {
     return if (durSec > 0) "${fmt(curSec)} / ${fmt(durSec)}" else fmt(curSec)
   }
 
-  private fun expandBackToApp() {
+  private fun expandBackToApp(enterFullscreen: Boolean = false) {
     val expandIntent =
       Intent(this, MainActivity::class.java).apply {
         flags =
           Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_SINGLE_TOP or
             Intent.FLAG_ACTIVITY_CLEAR_TOP
+        if (enterFullscreen) {
+          putExtra(EXTRA_ENTER_FULLSCREEN, true)
+        }
         if (mode == OverlayMode.LOCAL_MEDIA && localUriString.isNotBlank()) {
           putExtra(EXTRA_EXPAND_LOCAL_URI, localUriString)
           val pos =
@@ -1438,6 +1816,7 @@ class FloatingOverlayService : Service() {
   private fun returnToAppAndStop() {
     cancelAutoResumeChecks()
     mainHandler.removeCallbacks(hideHudRunnable)
+    mainHandler.removeCallbacks(hideScaleBadgeRunnable)
     mainHandler.removeCallbacks(tickerRunnable)
     removeCurrentWindowViewOnly()
     releaseDedicatedWebView()
@@ -1451,6 +1830,7 @@ class FloatingOverlayService : Service() {
   private fun stopEverythingAndShutdown() {
     cancelAutoResumeChecks()
     mainHandler.removeCallbacks(hideHudRunnable)
+    mainHandler.removeCallbacks(hideScaleBadgeRunnable)
     mainHandler.removeCallbacks(tickerRunnable)
     SharedWebViewHost.getWebViewOrNull()?.post {
       SharedWebViewHost.getWebViewOrNull()?.evaluateJavascript(
@@ -1471,7 +1851,6 @@ class FloatingOverlayService : Service() {
   private fun removeCurrentWindowViewOnly() {
     val view = rootOverlayView
     if (view != null) {
-      // Detach live WebView before removing the overlay root so it isn't destroyed
       val liveWv = SharedWebViewHost.getWebViewOrNull()
       if (liveWv != null && (liveWv.parent == videoHostFrame || liveWv.parent == view)) {
         (liveWv.parent as? ViewGroup)?.removeView(liveWv)
@@ -1485,6 +1864,7 @@ class FloatingOverlayService : Service() {
     timeTextView = null
     playPauseIcon = null
     progressBar = null
+    scaleBadgeView = null
   }
 
   private fun releaseDedicatedWebView() {
@@ -1513,6 +1893,7 @@ class FloatingOverlayService : Service() {
   override fun onDestroy() {
     cancelAutoResumeChecks()
     mainHandler.removeCallbacks(hideHudRunnable)
+    mainHandler.removeCallbacks(hideScaleBadgeRunnable)
     mainHandler.removeCallbacks(tickerRunnable)
     removeCurrentWindowViewOnly()
     releaseDedicatedWebView()

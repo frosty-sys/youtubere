@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,6 +108,8 @@ fun FullSettingsDialog(
     },
   onRemoveCustomDownloadSource: (String) -> Unit = {},
   onBackgroundOverlayChanged: (Boolean) -> Unit,
+  onOverlayCustomControlsChanged: (Boolean) -> Unit = {},
+  onOverlayShowNextPrevChanged: (Boolean) -> Unit = {},
   onCustomFullscreenPlayerChanged: (Boolean) -> Unit = {},
   onForceYoutDashChanged: (Boolean) -> Unit,
   onMediaNotificationChanged: (Boolean) -> Unit,
@@ -178,6 +183,7 @@ fun FullSettingsDialog(
         dismissOnBackPress = true,
         dismissOnClickOutside = false,
         usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
       ),
   ) {
     Surface(
@@ -392,6 +398,33 @@ fun FullSettingsDialog(
                 )
 
                 SettingsToggleRow(
+                  label = "Custom Floating Player Controls",
+                  checked = settings.overlayCustomControlsEnabled,
+                  onCheckedChange = onOverlayCustomControlsChanged,
+                  testTag = "settings_overlay_custom_controls_switch",
+                )
+
+                AnimatedVisibility(visible = settings.overlayCustomControlsEnabled) {
+                  Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                      color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                      modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                    SettingsToggleRow(
+                      label = "Next & Previous in Floating Player",
+                      checked = settings.overlayShowNextPrev,
+                      onCheckedChange = onOverlayShowNextPrevChanged,
+                      testTag = "settings_overlay_next_prev_switch",
+                    )
+                  }
+                }
+
+                HorizontalDivider(
+                  color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                  modifier = Modifier.padding(vertical = 6.dp),
+                )
+
+                SettingsToggleRow(
                   label = "Custom Fullscreen Video Player",
                   checked = settings.customFullscreenPlayerEnabled,
                   onCheckedChange = onCustomFullscreenPlayerChanged,
@@ -404,7 +437,7 @@ fun FullSettingsDialog(
                 )
 
                 SettingsToggleRow(
-                  label = "Force m.yout-ube.com Overlay Link",
+                  label = "No-Cookie YouTube Overlay (yout-ube.com)",
                   checked = settings.forceYoutDashOverlayLink,
                   onCheckedChange = onForceYoutDashChanged,
                   testTag = "settings_force_yout_dash_switch",
@@ -1199,41 +1232,67 @@ fun UpdateAvailableReminderDialog(
   onDownloadNow: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-          imageVector = Icons.Rounded.SystemUpdate,
-          contentDescription = null,
-          tint = YouTubeRed,
-          modifier = Modifier.size(24.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = "Update Available",
-          fontWeight = FontWeight.ExtraBold,
-        )
-      }
-    },
-    text = {
-      Text(
-        text = description.ifBlank { "A new version of YouTube! is ready to download." },
-        style = MaterialTheme.typography.bodyMedium,
-      )
-    },
-    confirmButton = {
-      Button(
-        onClick = onDownloadNow,
-        colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed),
+    properties =
+      DialogProperties(
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+      ),
+  ) {
+    Box(
+      modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 10.dp,
+        shadowElevation = 16.dp,
+        border = BorderStroke(1.dp, YouTubeRed.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).testTag("update_reminder_dialog"),
       ) {
-        Text("View & Download", color = Color.White, fontWeight = FontWeight.Bold)
+        Column(modifier = Modifier.fillMaxWidth().padding(22.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+              imageVector = Icons.Rounded.SystemUpdate,
+              contentDescription = null,
+              tint = YouTubeRed,
+              modifier = Modifier.size(24.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+              text = "Update Available",
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.ExtraBold,
+            )
+          }
+          Spacer(modifier = Modifier.height(12.dp))
+          Text(
+            text = description.ifBlank { "A new version of YouTube! is ready to download." },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Spacer(modifier = Modifier.height(20.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            TextButton(onClick = onDismiss) {
+              Text("Later")
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(
+              onClick = onDownloadNow,
+              shape = RoundedCornerShape(14.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed),
+            ) {
+              Text("View & Download", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
       }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) {
-        Text("Later")
-      }
-    },
-  )
+    }
+  }
 }

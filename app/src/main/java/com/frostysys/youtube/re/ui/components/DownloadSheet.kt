@@ -392,13 +392,16 @@ fun SavedDownloadsSheet(
   val totalDownloadedBytes =
     remember(savedDownloads) { savedDownloads.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
 
-  val freeDeviceBytes =
-    remember(savedDownloads) {
-      runCatching {
-        val stat = StatFs(Environment.getDataDirectory().path)
-        stat.availableBytes.coerceAtLeast(0L)
-      }.getOrDefault(0L)
-    }
+  var freeDeviceBytes by remember { mutableStateOf(0L) }
+  LaunchedEffect(savedDownloads) {
+    freeDeviceBytes =
+      withContext(Dispatchers.IO) {
+        runCatching {
+          val stat = StatFs(Environment.getDataDirectory().path)
+          stat.availableBytes.coerceAtLeast(0L)
+        }.getOrDefault(0L)
+      }
+  }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,

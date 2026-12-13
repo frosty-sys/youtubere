@@ -2,6 +2,23 @@
 
 All notable changes to **YouTube!** (`com.frostysys.youtube.re`) are documented in this file.
 
+## [0.04] - 2026-12-13
+
+### Added
+- Modernized floating video player design with custom Material-Rounded vector icons, subtle gradient scrims, glassmorphic circular buttons, and smooth fade transitions.
+- Interactive two-finger pinch-to-resize on the floating overlay with centered aspect-ratio scaling and a live scale percentage pill indicator.
+- Settings option (`Custom Floating Player Controls`) to switch the floating overlay to YouTube's native controls for subtitles, quality, and native seek — tapping YouTube's fullscreen button expands straight into fullscreen in the app.
+- Settings option (`Next & Previous in Floating Player`, disabled by default) with working Next/Previous navigation for both regular watch videos and Shorts.
+- Fastlane store changelog (`4.txt`) and `v0.04` release metadata.
+
+### Changed
+- Simplified the floating overlay top bar by replacing the old back button with a dedicated Fullscreen button alongside Close and Audio-Only.
+
+### Fixed
+- Fixed optional No-Cookie YouTube (`yout-ube.com` / `youtube-nocookie.com`) background overlay rendering full-bleed reliably instead of showing a blank frame.
+- Fixed dialogs (Update reminder, Setup Wizard, Google Sign-In, Download popup) appearing shifted toward the bottom on Samsung Galaxy S24 / Android 17 (One UI).
+- Fixed UI lag and slow Download/Files button response by moving MediaStore/StatFs I/O off the main thread, deferring popup WebView mounting by one frame, throttling DOM image fixes, and avoiding redundant root Compose recompositions.
+
 ## [0.03] - 2026-12-13
 
 ### Fixed

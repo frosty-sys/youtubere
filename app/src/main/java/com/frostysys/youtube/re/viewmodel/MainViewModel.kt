@@ -72,6 +72,9 @@ class MainViewModel(application: Application) :
   private val _pendingExpandLocalUri = MutableStateFlow<String?>(null)
   val pendingExpandLocalUri: StateFlow<String?> = _pendingExpandLocalUri.asStateFlow()
 
+  private val _pendingEnterFullscreen = MutableStateFlow(false)
+  val pendingEnterFullscreen: StateFlow<Boolean> = _pendingEnterFullscreen.asStateFlow()
+
   private var webViewRef: WeakReference<WebView>? = null
 
   private var pendingDefaultFileName: String? = null
@@ -129,6 +132,14 @@ class MainViewModel(application: Application) :
     return savedDownloads.value.firstOrNull { it.uriString == uri }
   }
 
+  fun requestEnterFullscreen() {
+    _pendingEnterFullscreen.value = true
+  }
+
+  fun consumePendingEnterFullscreen() {
+    _pendingEnterFullscreen.value = false
+  }
+
   fun completeSetupWizard() {
     settingsRepo.setSetupWizardCompleted(true)
     settingsRepo.refreshGoogleSignInStatus()
@@ -154,6 +165,14 @@ class MainViewModel(application: Application) :
 
   fun setCustomFullscreenPlayerEnabled(enabled: Boolean) {
     settingsRepo.setCustomFullscreenPlayerEnabled(enabled)
+  }
+
+  fun setOverlayCustomControlsEnabled(enabled: Boolean) {
+    settingsRepo.setOverlayCustomControlsEnabled(enabled)
+  }
+
+  fun setOverlayShowNextPrev(enabled: Boolean) {
+    settingsRepo.setOverlayShowNextPrev(enabled)
   }
 
   fun setMediaNotificationEnabled(enabled: Boolean) {
@@ -209,6 +228,8 @@ class MainViewModel(application: Application) :
       videoHeight = if (pb.videoHeight > 0) pb.videoHeight else ui.videoMetadata.videoHeight,
       forceYoutDash = settings.value.forceYoutDashOverlayLink,
       autoResume = shouldAutoResume,
+      useCustomControls = settings.value.overlayCustomControlsEnabled,
+      showNextPrev = settings.value.overlayShowNextPrev,
     )
     return true
   }
@@ -579,23 +600,33 @@ class MainViewModel(application: Application) :
       val currentSec = obj.optInt("currentSec", 0).coerceAtLeast(0)
       val durationSec = obj.optInt("durationSec", 0).coerceAtLeast(0)
 
-      _uiState.update { state ->
-        state.copy(
-          currentUrl = url,
-          isWatchPage = rawVideoId.isNotEmpty(),
-          currentVideoId = rawVideoId,
-          videoMetadata =
-            VideoMetadata(
-              videoId = rawVideoId,
-              title = title,
-              author = author,
-              watchUrl = url,
-              isShorts = isShorts,
-              videoWidth = videoWidth,
-              videoHeight = videoHeight,
-              streamUrl = streamUrl,
-            ),
+      val nextMeta =
+        VideoMetadata(
+          videoId = rawVideoId,
+          title = title,
+          author = author,
+          watchUrl = url,
+          isShorts = isShorts,
+          videoWidth = videoWidth,
+          videoHeight = videoHeight,
+          streamUrl = streamUrl,
         )
+      val currentUi = _uiState.value
+      val nextIsWatch = rawVideoId.isNotEmpty()
+      if (
+        currentUi.currentUrl != url ||
+          currentUi.isWatchPage != nextIsWatch ||
+          currentUi.currentVideoId != rawVideoId ||
+          currentUi.videoMetadata != nextMeta
+      ) {
+        _uiState.update { state ->
+          state.copy(
+            currentUrl = url,
+            isWatchPage = nextIsWatch,
+            currentVideoId = rawVideoId,
+            videoMetadata = nextMeta,
+          )
+        }
       }
 
       if (rawVideoId.isNotEmpty()) {
