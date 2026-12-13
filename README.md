@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](LICENSE)
 [![Android Min SDK](https://img.shields.io/badge/Android-6.0%2B%20(API%2023)-brightgreen.svg)](app/build.gradle.kts)
-[![Version](https://img.shields.io/badge/Version-v0.02-blue.svg)](RELEASE_NOTES.md)
+[![Version](https://img.shields.io/badge/Version-v0.03-blue.svg)](RELEASE_NOTES.md)
 
 A fast, lightweight Android YouTube client built with Kotlin and Jetpack Compose featuring a custom system-level floating overlay video player, background audio controls, multi-source video downloads, and local offline playback.
 
@@ -55,7 +55,7 @@ Push to `main`, push a `v*` tag, or trigger **Actions → Create and build signe
 
 - **App Name**: YouTube!
 - **Application ID**: `com.frostysys.youtube.re`
-- **Current Version**: `0.02` (`versionCode = 2`)
+- **Current Version**: `0.03` (`versionCode = 3`)
 - **Minimum Android Version**: Android 6.0 (API 23)
 - **Target Android Version**: Android 16 (API 36)
 

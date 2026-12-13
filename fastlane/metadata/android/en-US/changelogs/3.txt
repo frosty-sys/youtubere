@@ -1,0 +1,4 @@
+- Fixed background floating overlay videos automatically pausing after 2 seconds of playback
+- Synced overlay Play/Pause and Seek directly with YouTube's player controller for smooth continuous playback
+- Hardened WebView visibility, focus, and MediaSession handling for floating overlay and audio-only background play
+- Kept manual Pause, Next/Previous, and end-of-video controls responsive and in sync

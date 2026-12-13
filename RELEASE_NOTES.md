@@ -1,10 +1,9 @@
-## YouTube! v0.02
+## YouTube! v0.03
 
-### Bug Fixes & Playback Improvements
-- **Fixed Floating Overlay Auto-Pause**: Armed a synchronous background transition guard and full visibility overrides (`onWindowVisibilityChanged`, `dispatchWindowVisibilityChanged`, `onVisibilityChanged`, `pagehide`/`freeze` suppression) so videos keep playing smoothly when pressing Home instead of pausing automatically.
-- **Fixed Regular YouTube Videos in Floating Overlay**: Added smart active-`<video>` targeting (`.html5-main-video` priority) and ancestor CSS untransforming so standard 16:9 videos render full-bleed inside the rounded floating window just as cleanly as Shorts.
-- **Fixed Desynced & Inverted Play/Pause Controls**: Eliminated a double-toggle race between the floating overlay HUD and notification transport controls, and added real-time 500ms HTML5 `<video>` state syncing so Play/Pause, seek ±10s, timer, progress bar, and notification controls always match actual playback state.
+### Bug Fixes & Background Playback
+- **Fixed 2-Second Auto-Pause in Floating Overlay**: Replaced the short transition-only guard with persistent overlay playback protection, direct YouTube `#movie_player` state syncing (`playVideo()` / `pauseVideo()`), and `HTMLMediaElement.prototype.pause` + `MediaSession` pause interception so videos keep playing continuously in the floating window and audio-only background mode.
+- **Hardened WebView Visibility & Focus Handling**: Added `onVisibilityAggregated` and `onWindowFocusChanged` overrides in `BackgroundPlayWebView`, patched `Document.prototype` visibility/`hasFocus()` and overlay blur events, and prevented background memory trim from flushing active WebView media buffers during overlay playback.
+- **Automatic Recovery & Clean Pause Controls**: Added involuntary-pause recovery in `FloatingOverlayService` while ensuring manual Pause taps, video completion, and Next/Previous transitions work immediately and reliably.
 
-### Repository & Release Tooling
-- **Fastlane Store Metadata**: Added v0.02 changelog (`2.txt`), 5 phone screenshot placeholders (`1.png`–`5.png`), and feature graphic placeholder ready for replacement.
-- **Complete Repository Docs**: Added `LICENSE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`, GitHub issue forms, and pull request template.
+### Release & Fastlane
+- **Version Bump**: Updated to `v0.03` (`versionCode = 3`) with Fastlane changelog (`3.txt`) and synchronized release documentation.

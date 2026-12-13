@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -277,6 +278,8 @@ class FloatingOverlayService : Service() {
   private var activeWatchUrl: String = ""
   private var isCurrentlyPlaying: Boolean = true
   private var userExplicitlyPaused: Boolean = false
+  private var lastAutoRecoveryAtMs: Long = 0L
+  private var consecutivePausedPolls: Int = 0
   private var dedicatedOverlayWebView: BackgroundPlayWebView? = null
 
   // Local playback state
@@ -370,6 +373,8 @@ class FloatingOverlayService : Service() {
         val autoResume = intent?.getBooleanExtra(EXTRA_AUTO_RESUME, true) ?: true
         isCurrentlyPlaying = autoResume
         userExplicitlyPaused = !autoResume
+        lastAutoRecoveryAtMs = 0L
+        consecutivePausedPolls = 0
         videoAspectRatio =
           YouTubeOptimizationScripts.computeVideoAspectRatio(
             isShorts = isShorts,
@@ -1126,15 +1131,7 @@ class FloatingOverlayService : Service() {
       windowParams = tinyParams
       runCatching { windowManager.addView(tinyHost, tinyParams) }
       if (!userExplicitlyPaused) {
-        liveWv.onResume()
-        liveWv.resumeTimers()
-        liveWv.post {
-          liveWv.evaluateJavascript(
-            "if (window.__ytLiteProtectOverlayPlayback) window.__ytLiteProtectOverlayPlayback(3000);",
-          ) { raw ->
-            applyWebStateJson(raw)
-          }
-        }
+        applyOverlayWebLayoutAndResumeGuard(liveWv)
       }
     }
 
@@ -1211,6 +1208,8 @@ class FloatingOverlayService : Service() {
     }
 
     val wv = activeWebView() ?: return
+    consecutivePausedPolls = 0
+    lastAutoRecoveryAtMs = 0L
     wv.onResume()
     wv.resumeTimers()
     // Single source of truth: toggle HTML5 <video> ONCE and read back its real state
@@ -1312,6 +1311,8 @@ class FloatingOverlayService : Service() {
   private fun applyParsedWebState(obj: JSONObject) {
     val hasVideo = obj.optBoolean("hasVideo", false)
     val playing = obj.optBoolean("isPlaying", isCurrentlyPlaying)
+    val ended = obj.optBoolean("ended", false)
+    val hasError = obj.optBoolean("hasError", false)
     val curSec = obj.optInt("currentSec", 0).coerceAtLeast(0)
     val durSec = obj.optInt("durationSec", 0).coerceAtLeast(0)
     val title = obj.optString("title", activeTitle).ifBlank { activeTitle }
@@ -1328,9 +1329,46 @@ class FloatingOverlayService : Service() {
     activeWatchUrl = url
 
     titleTextView?.text = title
+
+    var effectivePlaying = if (hasVideo) playing else isCurrentlyPlaying
     if (hasVideo) {
-      updatePlayPauseIcon(playing)
+      if (ended) {
+        consecutivePausedPolls = 0
+        userExplicitlyPaused = true
+        effectivePlaying = false
+        updatePlayPauseIcon(false)
+        setHudVisible(true)
+      } else if (playing) {
+        consecutivePausedPolls = 0
+        updatePlayPauseIcon(true)
+      } else if (!userExplicitlyPaused && !hasError && mode != OverlayMode.LOCAL_MEDIA) {
+        // Recover automatically if Chromium/YouTube attempted an involuntary pause during overlay play
+        consecutivePausedPolls++
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAutoRecoveryAtMs >= 800L) {
+          lastAutoRecoveryAtMs = now
+          activeWebView()?.let { wv ->
+            wv.onResume()
+            wv.resumeTimers()
+            wv.evaluateJavascript(
+              "if (window.__ytLiteEnsureOverlayPlaying) window.__ytLiteEnsureOverlayPlaying();",
+              null,
+            )
+          }
+        }
+        if (consecutivePausedPolls >= 4) {
+          effectivePlaying = false
+          updatePlayPauseIcon(false)
+        } else {
+          effectivePlaying = true
+        }
+      } else {
+        consecutivePausedPolls = 0
+        effectivePlaying = false
+        updatePlayPauseIcon(false)
+      }
     }
+
     timeTextView?.text = formatTimePair(curSec, durSec)
     progressBar?.progress =
       if (durSec > 0) {
@@ -1352,7 +1390,7 @@ class FloatingOverlayService : Service() {
       context = applicationContext,
       playback =
         PlaybackState(
-          isPlaying = if (hasVideo) playing else isCurrentlyPlaying,
+          isPlaying = effectivePlaying,
           videoId = vid,
           title = title,
           author = author,

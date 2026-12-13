@@ -2,6 +2,16 @@
 
 All notable changes to **YouTube!** (`com.frostysys.youtube.re`) are documented in this file.
 
+## [0.03] - 2026-12-13
+
+### Fixed
+- Fixed background floating overlay videos automatically pausing after ~2 seconds by replacing the short transition guard with persistent overlay playback protection and intercepting unauthorized `HTMLMediaElement.prototype.pause` and `MediaSession` pause triggers.
+- Synced overlay Play/Pause/Seek/Next actions with YouTube's internal `#movie_player` controller so YouTube no longer force-pauses playback due to internal state mismatch.
+- Overrode `onVisibilityAggregated` and `onWindowFocusChanged` in `BackgroundPlayWebView`, hardened `Document.prototype` visibility/`hasFocus()` checks, and skipped background cache trimming and duplicate notification updates while the floating overlay service is active.
+
+### Added
+- Fastlane store changelog (`3.txt`) and `v0.03` release metadata.
+
 ## [0.02] - 2026-12-12
 
 ### Fixed

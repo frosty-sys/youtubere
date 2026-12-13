@@ -615,8 +615,10 @@ class MainViewModel(application: Application) :
             isLocalMedia = false,
             localItem = null,
           )
-        syncMediaNotification()
-      } else if (!_playbackState.value.isLocalMedia) {
+        if (!FloatingOverlayService.isOverlayRunning.value) {
+          syncMediaNotification()
+        }
+      } else if (!_playbackState.value.isLocalMedia && !FloatingOverlayService.isOverlayRunning.value) {
         _playbackState.value = PlaybackState()
         BackgroundMediaController.cancelNotification(getApplication())
       }
@@ -652,6 +654,7 @@ class MainViewModel(application: Application) :
   }
 
   fun handleTrimMemory(level: Int, webView: WebView?) {
+    if (FloatingOverlayService.isOverlayRunning.value) return
     if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
       webView?.clearCache(false)
     }

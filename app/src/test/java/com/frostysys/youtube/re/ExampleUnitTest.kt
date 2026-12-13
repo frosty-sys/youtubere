@@ -39,9 +39,13 @@ class ExampleUnitTest {
   fun overlayJsScript_containsActiveVideoTargetingAncestorUntransformAndPauseGuard() {
     val js = YouTubeOptimizationScripts.CORE_INJECTION_JS
     assertTrue(js.contains("function getActiveVideo()"))
+    assertTrue(js.contains("function getYouTubePlayer()"))
+    assertTrue(js.contains("function isOverlayPlaybackProtected(v)"))
+    assertTrue(js.contains("HTMLMediaElement.prototype.pause"))
     assertTrue(js.contains("yt-lite-pip-ancestor"))
     assertTrue(js.contains("yt-lite-pip-active-video"))
     assertTrue(js.contains("window.__ytLiteProtectOverlayPlayback"))
+    assertTrue(js.contains("window.__ytLiteEnsureOverlayPlaying"))
     assertTrue(js.contains("window.__ytLiteGetState"))
     assertTrue(js.contains("window.__ytLiteUserPaused"))
   }

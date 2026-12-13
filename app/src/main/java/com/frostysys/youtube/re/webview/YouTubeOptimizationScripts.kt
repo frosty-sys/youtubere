@@ -314,10 +314,38 @@ object YouTubeOptimizationScripts {
         if (!window.__ytLiteBgPlayPatched) {
           window.__ytLiteBgPlayPatched = true;
           try {
-            Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
-            Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
-            Object.defineProperty(document, 'webkitHidden', { get: function() { return false; }, configurable: true });
-            Object.defineProperty(document, 'webkitVisibilityState', { get: function() { return 'visible'; }, configurable: true });
+            var visProps = [
+              ['hidden', false],
+              ['visibilityState', 'visible'],
+              ['webkitHidden', false],
+              ['webkitVisibilityState', 'visible']
+            ];
+            for (var vp = 0; vp < visProps.length; vp++) {
+              (function(propName, propVal) {
+                try {
+                  Object.defineProperty(document, propName, {
+                    get: function() { return propVal; },
+                    configurable: true
+                  });
+                } catch (e1) {}
+                try {
+                  if (typeof Document !== 'undefined' && Document.prototype) {
+                    Object.defineProperty(Document.prototype, propName, {
+                      get: function() { return propVal; },
+                      configurable: true
+                    });
+                  }
+                } catch (e2) {}
+              })(visProps[vp][0], visProps[vp][1]);
+            }
+
+            try {
+              document.hasFocus = function() { return true; };
+              if (typeof Document !== 'undefined' && Document.prototype) {
+                Document.prototype.hasFocus = function() { return true; };
+              }
+            } catch (e3) {}
+
             var blockBgEvent = function(e) {
               try { e.stopImmediatePropagation(); } catch (err) {}
             };
@@ -325,7 +353,66 @@ object YouTubeOptimizationScripts {
               window.addEventListener(evtName, blockBgEvent, true);
               document.addEventListener(evtName, blockBgEvent, true);
             });
+
+            var blockOverlayBlurEvent = function(e) {
+              if (window.__ytLitePipActive || (window.__ytLiteOverlayGuardUntil && Date.now() < window.__ytLiteOverlayGuardUntil)) {
+                try { e.stopImmediatePropagation(); } catch (err) {}
+              }
+            };
+            ['blur', 'focusout'].forEach(function(evtName) {
+              window.addEventListener(evtName, blockOverlayBlurEvent, true);
+              document.addEventListener(evtName, blockOverlayBlurEvent, true);
+            });
           } catch (e) {}
+
+          // Prevent YouTube's MediaSession pause handler from auto-pausing while floating overlay is active
+          try {
+            if (navigator.mediaSession && typeof navigator.mediaSession.setActionHandler === 'function') {
+              var origSetActionHandler = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+              navigator.mediaSession.setActionHandler = function(action, handler) {
+                if ((action === 'pause' || action === 'stop') && typeof handler === 'function') {
+                  var wrappedHandler = function() {
+                    if (
+                      (window.__ytLitePipActive || (window.__ytLiteOverlayGuardUntil && Date.now() < window.__ytLiteOverlayGuardUntil)) &&
+                      !window.__ytLiteUserPaused &&
+                      !window.__ytLiteAllowInternalPause
+                    ) {
+                      return;
+                    }
+                    return handler.apply(this, arguments);
+                  };
+                  return origSetActionHandler(action, wrappedHandler);
+                }
+                return origSetActionHandler(action, handler);
+              };
+            }
+          } catch (e4) {}
+
+          // Block unauthorized JS video.pause() calls (YouTube background-play gate / state desync) while overlay is active
+          try {
+            if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.pause) {
+              var origMediaPause = HTMLMediaElement.prototype.pause;
+              window.__ytLiteOrigVideoPause = origMediaPause;
+              HTMLMediaElement.prototype.pause = function() {
+                try {
+                  var nearEnd = isFinite(this.duration) && this.duration > 0 && this.currentTime >= this.duration - 0.35;
+                  var inTransition = window.__ytLiteInternalTransitionUntil && Date.now() < window.__ytLiteInternalTransitionUntil;
+                  var overlayProtected =
+                    (window.__ytLitePipActive || (window.__ytLiteOverlayGuardUntil && Date.now() < window.__ytLiteOverlayGuardUntil)) &&
+                    !window.__ytLiteUserPaused &&
+                    !window.__ytLiteAllowInternalPause &&
+                    !inTransition &&
+                    !this.ended &&
+                    !nearEnd &&
+                    !this.error;
+                  if (overlayProtected) {
+                    return;
+                  }
+                } catch (e5) {}
+                return origMediaPause.apply(this, arguments);
+              };
+            }
+          } catch (e6) {}
         }
 
         function getActiveVideo() {
@@ -356,19 +443,88 @@ object YouTubeOptimizationScripts {
           }
         }
 
+        function getYouTubePlayer() {
+          try {
+            var mp = document.getElementById('movie_player');
+            if (mp && (typeof mp.playVideo === 'function' || typeof mp.pauseVideo === 'function')) {
+              return mp;
+            }
+            var hp = document.querySelector('.html5-video-player');
+            if (hp && (typeof hp.playVideo === 'function' || typeof hp.pauseVideo === 'function')) {
+              return hp;
+            }
+          } catch (e) {}
+          return null;
+        }
+
+        function isOverlayPlaybackProtected(v) {
+          if (!v) return false;
+          if (v.ended || v.error) return false;
+          if (isFinite(v.duration) && v.duration > 0 && v.currentTime >= v.duration - 0.35) return false;
+          if (window.__ytLiteUserPaused || window.__ytLiteAllowInternalPause) return false;
+          if (window.__ytLiteInternalTransitionUntil && Date.now() < window.__ytLiteInternalTransitionUntil) return false;
+          if (window.__ytLitePipActive) return true;
+          if (window.__ytLiteOverlayGuardUntil && Date.now() < window.__ytLiteOverlayGuardUntil) return true;
+          return false;
+        }
+
+        function tryPlayVideoElement(v) {
+          if (!v) return false;
+          try {
+            v.playsInline = true;
+            if (v.ended && isFinite(v.duration) && v.duration > 0) {
+              v.currentTime = 0;
+            }
+            // Sync YouTube's internal #movie_player state machine to PLAYING so it never force-pauses <video>
+            var player = getYouTubePlayer();
+            if (player && typeof player.playVideo === 'function') {
+              try { player.playVideo(); } catch (e0) {}
+            }
+            var p = v.play();
+            if (p && p.catch) {
+              p.catch(function() {
+                try {
+                  var playBtn = document.querySelector('.ytp-play-button, button[aria-label*="Play" i], .icon-button.player-control-play-pause-icon');
+                  if (playBtn && v.paused) playBtn.click();
+                } catch (e2) {}
+              });
+            }
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function pauseVideoElementIntentionally(v) {
+          window.__ytLiteUserPaused = true;
+          window.__ytLiteOverlayGuardUntil = 0;
+          window.__ytLiteAllowInternalPause = true;
+          try {
+            var player = getYouTubePlayer();
+            if (player && typeof player.pauseVideo === 'function') {
+              try { player.pauseVideo(); } catch (e0) {}
+            }
+            if (v && !v.paused) {
+              var origPause = window.__ytLiteOrigVideoPause || HTMLMediaElement.prototype.pause;
+              origPause.call(v);
+            }
+          } catch (e) {
+          } finally {
+            window.__ytLiteAllowInternalPause = false;
+          }
+        }
+
         function bindVideoEvents(v) {
           if (!v || v.__ytLiteEventsBound) return;
           v.__ytLiteEventsBound = true;
           v.addEventListener('pause', function() {
             try {
-              if (
-                window.__ytLiteOverlayGuardUntil &&
-                Date.now() < window.__ytLiteOverlayGuardUntil &&
-                !window.__ytLiteUserPaused &&
-                !v.ended
-              ) {
-                var p = v.play();
-                if (p && p.catch) p.catch(function() {});
+              if (isOverlayPlaybackProtected(v)) {
+                var now = Date.now();
+                if (!v.__ytLiteLastResumeAttempt || now - v.__ytLiteLastResumeAttempt >= 120) {
+                  v.__ytLiteLastResumeAttempt = now;
+                  tryPlayVideoElement(v);
+                }
                 return;
               }
             } catch (e) {}
@@ -376,6 +532,9 @@ object YouTubeOptimizationScripts {
           });
           ['play', 'playing', 'ended', 'seeked', 'loadedmetadata', 'durationchange'].forEach(function(ev) {
             v.addEventListener(ev, function() {
+              if (ev === 'playing') {
+                v.__ytLiteLastResumeAttempt = 0;
+              }
               if (window.__ytLiteCollectAndReport) window.__ytLiteCollectAndReport();
             });
           });
@@ -399,8 +558,12 @@ object YouTubeOptimizationScripts {
           var vw = isShorts ? 9 : 16;
           var vh = isShorts ? 16 : 9;
           var streamUrl = '';
+          var ended = false;
+          var hasError = false;
           if (v) {
-            isPlaying = !v.paused && !v.ended && v.readyState > 0;
+            ended = !!v.ended;
+            hasError = !!v.error;
+            isPlaying = !v.paused && !v.ended;
             currentSec = isFinite(v.currentTime) ? Math.floor(v.currentTime) : 0;
             durationSec = isFinite(v.duration) ? Math.floor(v.duration) : 0;
             if (v.videoWidth > 0 && v.videoHeight > 0) {
@@ -424,27 +587,11 @@ object YouTubeOptimizationScripts {
             isPlaying: isPlaying,
             currentSec: currentSec,
             durationSec: durationSec,
-            hasVideo: !!v
+            hasVideo: !!v,
+            ended: ended,
+            hasError: hasError,
+            userPaused: !!window.__ytLiteUserPaused
           };
-        }
-
-        function tryPlayVideoElement(v) {
-          if (!v) return false;
-          try {
-            v.playsInline = true;
-            var p = v.play();
-            if (p && p.catch) {
-              p.catch(function() {
-                try {
-                  var playBtn = document.querySelector('.ytp-play-button, button[aria-label*="Play" i], .icon-button.player-control-play-pause-icon');
-                  if (playBtn && v.paused) playBtn.click();
-                } catch (e2) {}
-              });
-            }
-            return true;
-          } catch (e) {
-            return false;
-          }
         }
 
         window.__ytLiteClearOverlayStrip = function() {
@@ -509,7 +656,7 @@ object YouTubeOptimizationScripts {
                   '.yt-lite-pip-ancestor > *:not(.yt-lite-pip-ancestor):not(video.yt-lite-pip-active-video) { display: none !important; opacity: 0 !important; pointer-events: none !important; }',
                   '.ytp-cued-thumbnail-overlay, .ytp-spinner, .ytp-bezel, .player-controls-content, .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytm-shorts-player-controls, ytm-reel-player-overlay-renderer, #player-control-overlay { display: none !important; opacity: 0 !important; pointer-events: none !important; }',
                   'video::-webkit-media-controls, video::-webkit-media-controls-enclosure, video::-webkit-media-controls-panel { display: none !important; -webkit-appearance: none !important; }',
-                  'video.yt-lite-pip-active-video { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; min-width: 100vw !important; min-height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; margin: 0 !important; padding: 0 !important; transform: none !important; -webkit-transform: none !important; object-fit: contain !important; background: #000 !important; display: block !important; visibility: visible !important; opacity: 1 !important; z-index: 2147483647 !important; }'
+                  'video.yt-lite-pip-active-video { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; min-width: 100vw !important; min-height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; transform: none !important; -webkit-transform: none !important; object-fit: contain !important; background: #000 !important; display: block !important; visibility: visible !important; opacity: 1 !important; z-index: 2147483647 !important; }'
                 ].join('\n');
                 (document.head || document.documentElement).appendChild(s);
               }
@@ -522,11 +669,18 @@ object YouTubeOptimizationScripts {
                     return;
                   }
                   applyPipVideoLayout();
+                  var av = getActiveVideo();
+                  if (av && av.paused && av.readyState >= 1 && isOverlayPlaybackProtected(av)) {
+                    tryPlayVideoElement(av);
+                  }
                 }, 400);
               }
             } else {
+              var wasPlayingInOverlay = window.__ytLitePipActive && !window.__ytLiteUserPaused;
               window.__ytLitePipActive = false;
-              window.__ytLiteOverlayGuardUntil = 0;
+              window.__ytLiteAllowInternalPause = false;
+              window.__ytLiteInternalTransitionUntil = 0;
+              window.__ytLiteOverlayGuardUntil = wasPlayingInOverlay ? (Date.now() + 1500) : 0;
               if (window.__ytLitePipKeeper) {
                 clearInterval(window.__ytLitePipKeeper);
                 window.__ytLitePipKeeper = null;
@@ -612,11 +766,24 @@ object YouTubeOptimizationScripts {
           }
         };
 
+        window.__ytLiteEnsureOverlayPlaying = function() {
+          try {
+            var v = getActiveVideo();
+            if (v && v.paused && isOverlayPlaybackProtected(v)) {
+              tryPlayVideoElement(v);
+            }
+            return JSON.stringify(buildStateObject(v));
+          } catch (e) {
+            return '{}';
+          }
+        };
+
         window.__ytLiteProtectOverlayPlayback = function(durationMs) {
           try {
             var v = getActiveVideo();
             window.__ytLiteUserPaused = false;
-            window.__ytLiteOverlayGuardUntil = Date.now() + (durationMs || 3000);
+            window.__ytLiteAllowInternalPause = false;
+            window.__ytLiteOverlayGuardUntil = Date.now() + (durationMs || 4000);
             if (v) {
               bindVideoEvents(v);
               if (v.paused && !v.ended) {
@@ -640,12 +807,11 @@ object YouTubeOptimizationScripts {
             var wantPlay = v.paused || v.ended;
             if (wantPlay) {
               window.__ytLiteUserPaused = false;
-              window.__ytLiteOverlayGuardUntil = Date.now() + 2000;
+              window.__ytLiteAllowInternalPause = false;
+              window.__ytLiteOverlayGuardUntil = Date.now() + 4000;
               tryPlayVideoElement(v);
             } else {
-              window.__ytLiteUserPaused = true;
-              window.__ytLiteOverlayGuardUntil = 0;
-              v.pause();
+              pauseVideoElementIntentionally(v);
             }
             setTimeout(window.__ytLiteCollectAndReport, 100);
             var st = buildStateObject(v);
@@ -660,10 +826,11 @@ object YouTubeOptimizationScripts {
           try {
             var v = getActiveVideo();
             window.__ytLiteUserPaused = false;
-            window.__ytLiteOverlayGuardUntil = Date.now() + 2000;
+            window.__ytLiteAllowInternalPause = false;
+            window.__ytLiteOverlayGuardUntil = Date.now() + 4000;
             if (v) {
               bindVideoEvents(v);
-              if (v.paused && !v.ended) {
+              if (v.paused || v.ended) {
                 tryPlayVideoElement(v);
               }
               setTimeout(window.__ytLiteCollectAndReport, 100);
@@ -679,12 +846,8 @@ object YouTubeOptimizationScripts {
         window.__ytLitePauseVideo = function() {
           try {
             var v = getActiveVideo();
-            window.__ytLiteUserPaused = true;
-            window.__ytLiteOverlayGuardUntil = 0;
-            if (v && !v.paused) {
-              v.pause();
-              setTimeout(window.__ytLiteCollectAndReport, 80);
-            }
+            pauseVideoElementIntentionally(v);
+            setTimeout(window.__ytLiteCollectAndReport, 80);
             var st = buildStateObject(v);
             st.isPlaying = false;
             return JSON.stringify(st);
@@ -697,7 +860,13 @@ object YouTubeOptimizationScripts {
           try {
             var v = getActiveVideo();
             if (v && isFinite(v.duration) && v.duration > 0) {
-              v.currentTime = Math.max(0, Math.min(v.duration, (v.currentTime || 0) + deltaSec));
+              var nextTime = Math.max(0, Math.min(v.duration, (v.currentTime || 0) + deltaSec));
+              var player = getYouTubePlayer();
+              if (player && typeof player.seekTo === 'function') {
+                try { player.seekTo(nextTime, true); } catch (e0) { v.currentTime = nextTime; }
+              } else {
+                v.currentTime = nextTime;
+              }
               setTimeout(window.__ytLiteCollectAndReport, 80);
             }
             return JSON.stringify(buildStateObject(v));
@@ -717,6 +886,15 @@ object YouTubeOptimizationScripts {
 
         window.__ytLiteNextVideo = function() {
           try {
+            window.__ytLiteUserPaused = false;
+            window.__ytLiteInternalTransitionUntil = Date.now() + 1500;
+            var player = getYouTubePlayer();
+            if (player && typeof player.nextVideo === 'function') {
+              try {
+                player.nextVideo();
+                return;
+              } catch (e0) {}
+            }
             var nextBtn = document.querySelector('.ytp-next-button, button[aria-label*="Next" i], ytm-compact-autoplay-renderer a, a.ytm-autonav-bar-next');
             if (nextBtn) {
               nextBtn.click();
@@ -736,6 +914,8 @@ object YouTubeOptimizationScripts {
               v.currentTime = 0;
               return;
             }
+            window.__ytLiteUserPaused = false;
+            window.__ytLiteInternalTransitionUntil = Date.now() + 1500;
             history.back();
           } catch (e) {}
         };

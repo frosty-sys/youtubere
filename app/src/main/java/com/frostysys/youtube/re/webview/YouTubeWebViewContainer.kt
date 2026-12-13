@@ -51,6 +51,22 @@ class BackgroundPlayWebView(context: Context) : WebView(context) {
       super.onVisibilityChanged(changedView, visibility)
     }
   }
+
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    if (keepBackgroundAudioAlive && !isVisible) {
+      super.onVisibilityAggregated(true)
+    } else {
+      super.onVisibilityAggregated(isVisible)
+    }
+  }
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    if (keepBackgroundAudioAlive && SharedWebViewHost.isHostedInOverlay) {
+      super.onWindowFocusChanged(true)
+    } else {
+      super.onWindowFocusChanged(hasWindowFocus)
+    }
+  }
 }
 
 class YouTubeJsBridge(
