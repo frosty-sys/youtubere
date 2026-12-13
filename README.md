@@ -28,7 +28,7 @@ A fast, lightweight Android YouTube client built with Kotlin and Jetpack Compose
 
 ### Signed Release APK (GitHub Actions)
 
-Configure the following repository secrets for `.github/workflows/build.yml`:
+Configure the following repository secrets for `.github/workflows/build.yml` in your forked repo:
 
 | Secret | Description |
 | --- | --- |
