@@ -1,0 +1,4 @@
+- Fixed background floating overlay auto-pausing when leaving the app
+- Fixed regular YouTube videos rendering full-bleed inside the floating overlay (matching Shorts)
+- Fixed Play/Pause button inversion and synced overlay + notification controls directly with live video state
+- Added Fastlane screenshot placeholders and complete repository documentation

@@ -35,6 +35,22 @@ class BackgroundPlayWebView(context: Context) : WebView(context) {
       super.onWindowVisibilityChanged(visibility)
     }
   }
+
+  override fun dispatchWindowVisibilityChanged(visibility: Int) {
+    if (keepBackgroundAudioAlive && (visibility == View.GONE || visibility == View.INVISIBLE)) {
+      super.dispatchWindowVisibilityChanged(View.VISIBLE)
+    } else {
+      super.dispatchWindowVisibilityChanged(visibility)
+    }
+  }
+
+  override fun onVisibilityChanged(changedView: View, visibility: Int) {
+    if (keepBackgroundAudioAlive && (visibility == View.GONE || visibility == View.INVISIBLE)) {
+      super.onVisibilityChanged(changedView, View.VISIBLE)
+    } else {
+      super.onVisibilityChanged(changedView, visibility)
+    }
+  }
 }
 
 class YouTubeJsBridge(

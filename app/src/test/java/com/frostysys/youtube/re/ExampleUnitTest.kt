@@ -1,6 +1,7 @@
 package com.frostysys.youtube.re
 
 import com.frostysys.youtube.re.model.AppSettingsState
+import com.frostysys.youtube.re.playback.FloatingOverlayService
 import com.frostysys.youtube.re.update.AppUpdateManager
 import com.frostysys.youtube.re.webview.YouTubeOptimizationScripts
 import java.io.File
@@ -35,8 +36,37 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun overlayJsScript_containsActiveVideoTargetingAncestorUntransformAndPauseGuard() {
+    val js = YouTubeOptimizationScripts.CORE_INJECTION_JS
+    assertTrue(js.contains("function getActiveVideo()"))
+    assertTrue(js.contains("yt-lite-pip-ancestor"))
+    assertTrue(js.contains("yt-lite-pip-active-video"))
+    assertTrue(js.contains("window.__ytLiteProtectOverlayPlayback"))
+    assertTrue(js.contains("window.__ytLiteGetState"))
+    assertTrue(js.contains("window.__ytLiteUserPaused"))
+  }
+
+  @Test
+  fun unwrapJsJsonString_handlesEscapedWebViewStringsAndNulls() {
+    assertNull(FloatingOverlayService.unwrapJsJsonString(null))
+    assertNull(FloatingOverlayService.unwrapJsJsonString("null"))
+    assertNull(FloatingOverlayService.unwrapJsJsonString("undefined"))
+    assertNull(FloatingOverlayService.unwrapJsJsonString(""))
+
+    val plain = FloatingOverlayService.unwrapJsJsonString("""{"isPlaying":true,"currentSec":42}""")
+    assertEquals("""{"isPlaying":true,"currentSec":42}""", plain)
+
+    // Quoted & escaped JSON as returned by WebView.evaluateJavascript
+    val escaped =
+      FloatingOverlayService.unwrapJsJsonString(
+        "\"{\\\"isPlaying\\\":false,\\\"currentSec\\\":15,\\\"title\\\":\\\"Test\\\"}\""
+      )
+    assertEquals("""{"isPlaying":false,"currentSec":15,"title":"Test"}""", escaped)
+  }
+
+  @Test
   fun apkZipHeader_rejectsHtmlAndAcceptsValidZipApk() {
-    val tmpDir = createTempDir("apk_header_test")
+    val tmpDir = kotlin.io.path.createTempDirectory("apk_header_test").toFile()
     try {
       val htmlFile = File(tmpDir, "challenge.apk")
       htmlFile.writeText("<html><body><script>slowAES</script></body></html>")

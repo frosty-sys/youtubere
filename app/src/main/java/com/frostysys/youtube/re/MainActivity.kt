@@ -64,8 +64,18 @@ class MainActivity : ComponentActivity() {
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
     val shouldLaunchOverlay = viewModel.onHomeButtonPressed()
-    if (shouldLaunchOverlay && OverlayPermissionHelper.canDrawOverlays(this)) {
-      viewModel.launchSystemOverlayForActiveMedia()
+    if (shouldLaunchOverlay) {
+      val pb = viewModel.playbackState.value
+      val shouldAutoResume = pb.isPlaying || (viewModel.uiState.value.isWatchPage && pb.durationSec == 0)
+      if (shouldAutoResume) {
+        (webViewRef?.get() ?: SharedWebViewHost.getWebViewOrNull())?.evaluateJavascript(
+          "if (window.__ytLiteProtectOverlayPlayback) window.__ytLiteProtectOverlayPlayback(3500);",
+          null,
+        )
+      }
+      if (OverlayPermissionHelper.canDrawOverlays(this)) {
+        viewModel.launchSystemOverlayForActiveMedia()
+      }
     }
   }
 

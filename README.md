@@ -1,16 +1,28 @@
 # YouTube! (`com.frostysys.youtube.re`)
 
-A fast, lightweight Android YouTube client built with Kotlin and Jetpack Compose featuring custom system-level floating overlay video playback, background audio controls, multi-source video downloads, and local offline playback.
+[![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](LICENSE)
+[![Android Min SDK](https://img.shields.io/badge/Android-6.0%2B%20(API%2023)-brightgreen.svg)](app/build.gradle.kts)
+[![Version](https://img.shields.io/badge/Version-v0.02-blue.svg)](RELEASE_NOTES.md)
+
+A fast, lightweight Android YouTube client built with Kotlin and Jetpack Compose featuring a custom system-level floating overlay video player, background audio controls, multi-source video downloads, and local offline playback.
 
 ## Features
 
-- **Custom System Floating Overlay Player**: Watch YouTube videos and downloaded media over other apps using Android's `Display over other apps` permission (`SYSTEM_ALERT_WINDOW`) — with rounded corners, drag-to-move, 3-step resizing, seek controls, Shorts & landscape framing, and seamless live stream continuation without restarting.
+- **Custom System Floating Overlay Player**: Watch standard YouTube videos, Shorts, and downloaded media over other apps using Android's `Display over other apps` permission (`SYSTEM_ALERT_WINDOW`) — with rounded corners, drag-to-move, 3-step resizing, ±10s seek, real-time synced controls, and seamless live stream continuation without restarting or auto-pausing.
 - **Background Audio Playback**: Long-press the floating overlay (or tap Audio-Only) to keep listening in the background with rich notification bar controls (Play/Pause, Previous, Next, thumbnail, and remaining duration).
-- **Custom or Native Fullscreen Player**: Enjoy custom fullscreen video controls (seek ±10s, playback speed 0.5x–2x, orientation toggle, screen lock) or disable the custom fullscreen player in Settings to use YouTube's native fullscreen controls.
-- **Multi-Source Video Downloads & Queue Manager**: Download videos via SSYouTube, SaveFrom, or your own custom download sources with a background download queue, remaining MB progress indicator, local search, format selection (`MP4`, `MKV`, `WEBM`, `MP3`, `M4A`), and automatic saving to `Downloads/YouTube! Downloads`.
+- **Custom or Native Fullscreen Player**: Enjoy custom fullscreen video controls (seek ±10s, playback speed `0.5x`–`2x`, orientation toggle, screen lock) or disable the custom fullscreen player in Settings to use YouTube's native fullscreen controls.
+- **Multi-Source Video Downloads & Queue Manager**: Download videos via SSYouTube, SaveFrom, or custom download sources with a background download queue, remaining MB progress indicator, local search, format selection (`MP4`, `MKV`, `WEBM`, `MP3`, `M4A`), and automatic saving to `Downloads/YouTube! Downloads`.
 - **Offline Video Player**: Built-in offline player with playback speed controls (`0.5x`–`2x`), custom gesture controls, landscape immersion, and floating overlay handoff.
 - **Default YouTube Link Handler**: Open `youtube.com`, `m.youtube.com`, and `youtu.be` links directly in YouTube! from any app.
 - **Storage & Media Cache Cleaner**: Inspect temporary cache usage and reclaim storage space directly from Settings.
+
+## Screenshots
+
+> Placeholder screenshots are stored in `fastlane/metadata/android/en-US/images/phoneScreenshots/` (`1.png`–`5.png`). Replace them with real captures anytime.
+
+| Home Feed | Fullscreen Player | Floating Overlay | Downloads & Queue | Settings & Cache |
+| :---: | :---: | :---: | :---: | :---: |
+| ![Home Feed](fastlane/metadata/android/en-US/images/phoneScreenshots/1.png) | ![Fullscreen Player](fastlane/metadata/android/en-US/images/phoneScreenshots/2.png) | ![Floating Overlay](fastlane/metadata/android/en-US/images/phoneScreenshots/3.png) | ![Downloads & Queue](fastlane/metadata/android/en-US/images/phoneScreenshots/4.png) | ![Settings & Cache](fastlane/metadata/android/en-US/images/phoneScreenshots/5.png) |
 
 ## Building
 
@@ -43,5 +55,15 @@ Push to `main`, push a `v*` tag, or trigger **Actions → Create and build signe
 
 - **App Name**: YouTube!
 - **Application ID**: `com.frostysys.youtube.re`
+- **Current Version**: `0.02` (`versionCode = 2`)
 - **Minimum Android Version**: Android 6.0 (API 23)
 - **Target Android Version**: Android 16 (API 36)
+
+## Documentation & Community
+
+- [Release Notes](RELEASE_NOTES.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing Guide](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Security Policy](SECURITY.md)
+- [MIT License](LICENSE)

@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest an improvement or new capability for YouTube!
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      description: Clearly describe what you would like added or improved.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why is this useful?
+      description: Explain the problem or workflow this helps solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed UX / Behavior (Optional)
+      description: Any ideas on how it should look or behave in the app.
+    validations:
+      required: false

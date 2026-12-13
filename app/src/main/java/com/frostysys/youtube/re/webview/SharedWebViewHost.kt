@@ -391,9 +391,10 @@ object SharedWebViewHost {
   fun detachForOverlay(serviceContext: Context): BackgroundPlayWebView? {
     val wv = webView ?: return null
     isHostedInOverlay = true
+    wv.keepBackgroundAudioAlive = true
     contextWrapper?.baseContext = serviceContext.applicationContext
     (wv.parent as? ViewGroup)?.removeView(wv)
-    wv.keepBackgroundAudioAlive = true
+    wv.visibility = View.VISIBLE
     wv.onResume()
     wv.resumeTimers()
     return wv
@@ -408,6 +409,7 @@ object SharedWebViewHost {
     val container = mainContainerRef?.get()
     (wv.parent as? ViewGroup)?.removeView(wv)
     wv.clipToOutline = false
+    wv.visibility = View.VISIBLE
     if (container != null) {
       container.removeAllViews()
       container.addView(
@@ -418,6 +420,8 @@ object SharedWebViewHost {
         ),
       )
     }
+    wv.onResume()
+    wv.resumeTimers()
     wv.post {
       wv.evaluateJavascript(
         "if (window.__ytLiteSetPipMode) window.__ytLiteSetPipMode(false);",

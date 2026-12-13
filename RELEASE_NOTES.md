@@ -1,9 +1,10 @@
-## YouTube! v0.01
+## YouTube! v0.02
 
-### Highlights
-- **Custom System Floating Overlay Player**: Replaced Android's default Picture-in-Picture overlay with a custom floating video player using `Display over other apps` (`SYSTEM_ALERT_WINDOW`). Continues live YouTube playback over other apps with zero restart, rounded corners, drag-to-move, 3-step resizing, play/pause, ±10s seek, and long-press audio-only background mode.
-- **Toggleable Custom Fullscreen Video Player**: Added a **Custom Fullscreen Video Player** switch in Settings under *Background Play & Overlay* so you can choose between the custom fullscreen overlay controls or YouTube's native fullscreen player.
-- **New Package ID**: Migrated application package ID to `com.frostysys.youtube.re`.
-- **Multi-Source Downloads & Queue Manager**: Supports SSYouTube, SaveFrom, and custom user-added download sources, background download queue with remaining MB tracking, local downloads search, and `MP4`/`MKV`/`WEBM`/`MP3`/`M4A` format options.
-- **Background Playback Notification**: Control playback from the notification bar with thumbnail preview, remaining time, and previous/next transport buttons.
-- **Storage & Cache Cleaner**: View and clear temporary local media cache from Settings to reclaim device storage.
+### Bug Fixes & Playback Improvements
+- **Fixed Floating Overlay Auto-Pause**: Armed a synchronous background transition guard and full visibility overrides (`onWindowVisibilityChanged`, `dispatchWindowVisibilityChanged`, `onVisibilityChanged`, `pagehide`/`freeze` suppression) so videos keep playing smoothly when pressing Home instead of pausing automatically.
+- **Fixed Regular YouTube Videos in Floating Overlay**: Added smart active-`<video>` targeting (`.html5-main-video` priority) and ancestor CSS untransforming so standard 16:9 videos render full-bleed inside the rounded floating window just as cleanly as Shorts.
+- **Fixed Desynced & Inverted Play/Pause Controls**: Eliminated a double-toggle race between the floating overlay HUD and notification transport controls, and added real-time 500ms HTML5 `<video>` state syncing so Play/Pause, seek ±10s, timer, progress bar, and notification controls always match actual playback state.
+
+### Repository & Release Tooling
+- **Fastlane Store Metadata**: Added v0.02 changelog (`2.txt`), 5 phone screenshot placeholders (`1.png`–`5.png`), and feature graphic placeholder ready for replacement.
+- **Complete Repository Docs**: Added `LICENSE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`, GitHub issue forms, and pull request template.

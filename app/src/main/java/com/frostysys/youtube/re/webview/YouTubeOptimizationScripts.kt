@@ -310,51 +310,230 @@ object YouTubeOptimizationScripts {
           (document.head || document.documentElement).appendChild(style);
         }
 
-        // Keep background audio/video playing when app is minimized or overlay is dismissed
+        // Keep background audio/video playing when app is minimized or overlay is active
         if (!window.__ytLiteBgPlayPatched) {
           window.__ytLiteBgPlayPatched = true;
           try {
             Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
             Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
             Object.defineProperty(document, 'webkitHidden', { get: function() { return false; }, configurable: true });
-            window.addEventListener('visibilitychange', function(e) {
-              e.stopImmediatePropagation();
-            }, true);
-            document.addEventListener('visibilitychange', function(e) {
-              e.stopImmediatePropagation();
-            }, true);
+            Object.defineProperty(document, 'webkitVisibilityState', { get: function() { return 'visible'; }, configurable: true });
+            var blockBgEvent = function(e) {
+              try { e.stopImmediatePropagation(); } catch (err) {}
+            };
+            ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze'].forEach(function(evtName) {
+              window.addEventListener(evtName, blockBgEvent, true);
+              document.addEventListener(evtName, blockBgEvent, true);
+            });
           } catch (e) {}
+        }
+
+        function getActiveVideo() {
+          try {
+            var videos = document.querySelectorAll('video');
+            if (!videos || videos.length === 0) return null;
+            if (videos.length === 1) return videos[0];
+            var best = null;
+            var bestScore = -1;
+            for (var i = 0; i < videos.length; i++) {
+              var v = videos[i];
+              var score = 0;
+              if (v.classList && v.classList.contains('html5-main-video')) score += 120;
+              if (!v.paused && !v.ended && v.readyState > 1) score += 90;
+              if (v.readyState >= 2) score += 45;
+              if (v.videoWidth > 0 && v.videoHeight > 0) score += 35;
+              if (v.currentSrc || v.src) score += 15;
+              var rect = v.getBoundingClientRect ? v.getBoundingClientRect() : null;
+              if (rect && rect.width > 40 && rect.height > 40) score += 25;
+              if (score > bestScore) {
+                bestScore = score;
+                best = v;
+              }
+            }
+            return best || videos[0];
+          } catch (e) {
+            return document.querySelector('video');
+          }
+        }
+
+        function bindVideoEvents(v) {
+          if (!v || v.__ytLiteEventsBound) return;
+          v.__ytLiteEventsBound = true;
+          v.addEventListener('pause', function() {
+            try {
+              if (
+                window.__ytLiteOverlayGuardUntil &&
+                Date.now() < window.__ytLiteOverlayGuardUntil &&
+                !window.__ytLiteUserPaused &&
+                !v.ended
+              ) {
+                var p = v.play();
+                if (p && p.catch) p.catch(function() {});
+                return;
+              }
+            } catch (e) {}
+            if (window.__ytLiteCollectAndReport) window.__ytLiteCollectAndReport();
+          });
+          ['play', 'playing', 'ended', 'seeked', 'loadedmetadata', 'durationchange'].forEach(function(ev) {
+            v.addEventListener(ev, function() {
+              if (window.__ytLiteCollectAndReport) window.__ytLiteCollectAndReport();
+            });
+          });
+        }
+
+        function buildStateObject(vOverride) {
+          var v = vOverride || getActiveVideo();
+          if (v) bindVideoEvents(v);
+          var vid = currentVideoId();
+          var isShorts = location.pathname.indexOf('/shorts/') === 0;
+          var titleEl = document.querySelector('h2.slim-video-information-title span, h2.slim-video-information-title, .slim-video-metadata-header h2, title');
+          var title = titleEl ? (titleEl.innerText || titleEl.textContent || '') : (document.title || 'YouTube Video');
+          title = title.replace(/\s*-\s*YouTube\s*$/i, '').trim() || 'YouTube Video';
+
+          var authorEl = document.querySelector('.slim-owner-channel-name, ytm-slim-owner-renderer .yt-core-attributed-string');
+          var author = authorEl ? (authorEl.innerText || authorEl.textContent || '').trim() : '';
+
+          var isPlaying = false;
+          var currentSec = 0;
+          var durationSec = 0;
+          var vw = isShorts ? 9 : 16;
+          var vh = isShorts ? 16 : 9;
+          var streamUrl = '';
+          if (v) {
+            isPlaying = !v.paused && !v.ended && v.readyState > 0;
+            currentSec = isFinite(v.currentTime) ? Math.floor(v.currentTime) : 0;
+            durationSec = isFinite(v.duration) ? Math.floor(v.duration) : 0;
+            if (v.videoWidth > 0 && v.videoHeight > 0) {
+              vw = v.videoWidth;
+              vh = v.videoHeight;
+            }
+            var rawSrc = v.currentSrc || v.src || '';
+            if (rawSrc && rawSrc.indexOf('http') === 0) {
+              streamUrl = rawSrc;
+            }
+          }
+          return {
+            url: location.href,
+            videoId: vid,
+            title: title,
+            author: author,
+            isShorts: isShorts,
+            videoWidth: vw,
+            videoHeight: vh,
+            streamUrl: streamUrl,
+            isPlaying: isPlaying,
+            currentSec: currentSec,
+            durationSec: durationSec,
+            hasVideo: !!v
+          };
+        }
+
+        function tryPlayVideoElement(v) {
+          if (!v) return false;
+          try {
+            v.playsInline = true;
+            var p = v.play();
+            if (p && p.catch) {
+              p.catch(function() {
+                try {
+                  var playBtn = document.querySelector('.ytp-play-button, button[aria-label*="Play" i], .icon-button.player-control-play-pause-icon');
+                  if (playBtn && v.paused) playBtn.click();
+                } catch (e2) {}
+              });
+            }
+            return true;
+          } catch (e) {
+            return false;
+          }
         }
 
         window.__ytLiteClearOverlayStrip = function() {
           try {
             var s = document.getElementById('yt-lite-custom-overlay-strip');
             if (s) s.remove();
-            var v = document.querySelector('video');
+            var v = getActiveVideo();
             if (v) {
               v.controls = false;
             }
           } catch (e) {}
         };
 
+        function clearPipClasses() {
+          try {
+            var oldAnc = document.querySelectorAll('.yt-lite-pip-ancestor');
+            for (var i = 0; i < oldAnc.length; i++) {
+              oldAnc[i].classList.remove('yt-lite-pip-ancestor');
+            }
+            var oldVid = document.querySelectorAll('.yt-lite-pip-active-video');
+            for (var j = 0; j < oldVid.length; j++) {
+              oldVid[j].classList.remove('yt-lite-pip-active-video');
+            }
+          } catch (e) {}
+        }
+
+        function applyPipVideoLayout() {
+          try {
+            var v = getActiveVideo();
+            if (!v) return;
+            bindVideoEvents(v);
+            if (!v.classList.contains('yt-lite-pip-active-video')) {
+              clearPipClasses();
+              v.classList.add('yt-lite-pip-active-video');
+            }
+            var cur = v.parentElement;
+            while (cur && cur !== document.body && cur !== document.documentElement) {
+              if (!cur.classList.contains('yt-lite-pip-ancestor')) {
+                cur.classList.add('yt-lite-pip-ancestor');
+              }
+              cur = cur.parentElement;
+            }
+            v.controls = false;
+            v.removeAttribute('controls');
+            v.playsInline = true;
+          } catch (e) {}
+        }
+
         window.__ytLiteSetPipMode = function(enabled) {
           try {
             var pipStyleId = 'yt-lite-pip-video-only';
             var existing = document.getElementById(pipStyleId);
             if (enabled) {
+              window.__ytLitePipActive = true;
               if (!existing) {
                 var s = document.createElement('style');
                 s.id = pipStyleId;
                 s.textContent = [
-                  'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; }',
-                  'ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, .watch-below-the-player, ytm-item-section-renderer, .player-controls-content, .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-bezel, .ytm-shorts-player-controls, ytm-reel-player-overlay-renderer { display: none !important; opacity: 0 !important; pointer-events: none !important; }',
-                  'video::-webkit-media-controls, video::-webkit-media-controls-enclosure, video::-webkit-media-controls-panel { display: none !important; }',
-                  'video { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important; }'
+                  'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; position: relative !important; }',
+                  'body > *:not(.yt-lite-pip-ancestor):not(video.yt-lite-pip-active-video) { display: none !important; visibility: hidden !important; }',
+                  '.yt-lite-pip-ancestor { position: static !important; transform: none !important; -webkit-transform: none !important; contain: none !important; overflow: visible !important; clip: auto !important; clip-path: none !important; filter: none !important; will-change: auto !important; width: 100vw !important; height: 100vh !important; min-width: 100vw !important; min-height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; top: 0 !important; left: 0 !important; background: #000 !important; visibility: visible !important; opacity: 1 !important; z-index: auto !important; }',
+                  '.yt-lite-pip-ancestor > *:not(.yt-lite-pip-ancestor):not(video.yt-lite-pip-active-video) { display: none !important; opacity: 0 !important; pointer-events: none !important; }',
+                  '.ytp-cued-thumbnail-overlay, .ytp-spinner, .ytp-bezel, .player-controls-content, .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytm-shorts-player-controls, ytm-reel-player-overlay-renderer, #player-control-overlay { display: none !important; opacity: 0 !important; pointer-events: none !important; }',
+                  'video::-webkit-media-controls, video::-webkit-media-controls-enclosure, video::-webkit-media-controls-panel { display: none !important; -webkit-appearance: none !important; }',
+                  'video.yt-lite-pip-active-video { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; min-width: 100vw !important; min-height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; margin: 0 !important; padding: 0 !important; transform: none !important; -webkit-transform: none !important; object-fit: contain !important; background: #000 !important; display: block !important; visibility: visible !important; opacity: 1 !important; z-index: 2147483647 !important; }'
                 ].join('\n');
                 (document.head || document.documentElement).appendChild(s);
               }
-            } else if (existing) {
-              existing.remove();
+              applyPipVideoLayout();
+              if (!window.__ytLitePipKeeper) {
+                window.__ytLitePipKeeper = setInterval(function() {
+                  if (!window.__ytLitePipActive) {
+                    clearInterval(window.__ytLitePipKeeper);
+                    window.__ytLitePipKeeper = null;
+                    return;
+                  }
+                  applyPipVideoLayout();
+                }, 400);
+              }
+            } else {
+              window.__ytLitePipActive = false;
+              window.__ytLiteOverlayGuardUntil = 0;
+              if (window.__ytLitePipKeeper) {
+                clearInterval(window.__ytLitePipKeeper);
+                window.__ytLitePipKeeper = null;
+              }
+              if (existing) existing.remove();
+              clearPipClasses();
+              try { window.dispatchEvent(new Event('resize')); } catch (e2) {}
             }
           } catch (e) {}
         };
@@ -425,49 +604,111 @@ object YouTubeOptimizationScripts {
           } catch (e) {}
         }
 
+        window.__ytLiteGetState = function() {
+          try {
+            return JSON.stringify(buildStateObject());
+          } catch (e) {
+            return '{}';
+          }
+        };
+
+        window.__ytLiteProtectOverlayPlayback = function(durationMs) {
+          try {
+            var v = getActiveVideo();
+            window.__ytLiteUserPaused = false;
+            window.__ytLiteOverlayGuardUntil = Date.now() + (durationMs || 3000);
+            if (v) {
+              bindVideoEvents(v);
+              if (v.paused && !v.ended) {
+                tryPlayVideoElement(v);
+              }
+              setTimeout(window.__ytLiteCollectAndReport, 100);
+            }
+            var st = buildStateObject(v);
+            if (v && !v.ended) st.isPlaying = true;
+            return JSON.stringify(st);
+          } catch (e) {
+            return '{}';
+          }
+        };
+
         window.__ytLiteTogglePlayPause = function() {
           try {
-            var v = document.querySelector('video');
-            if (v) {
-              if (v.paused) v.play(); else v.pause();
-              setTimeout(window.__ytLiteCollectAndReport, 80);
+            var v = getActiveVideo();
+            if (!v) return JSON.stringify(buildStateObject(null));
+            bindVideoEvents(v);
+            var wantPlay = v.paused || v.ended;
+            if (wantPlay) {
+              window.__ytLiteUserPaused = false;
+              window.__ytLiteOverlayGuardUntil = Date.now() + 2000;
+              tryPlayVideoElement(v);
+            } else {
+              window.__ytLiteUserPaused = true;
+              window.__ytLiteOverlayGuardUntil = 0;
+              v.pause();
             }
-          } catch (e) {}
+            setTimeout(window.__ytLiteCollectAndReport, 100);
+            var st = buildStateObject(v);
+            st.isPlaying = wantPlay;
+            return JSON.stringify(st);
+          } catch (e) {
+            return '{}';
+          }
         };
 
         window.__ytLitePlayVideo = function() {
           try {
-            var v = document.querySelector('video');
-            if (v && v.paused) {
-              v.play();
-              setTimeout(window.__ytLiteCollectAndReport, 80);
+            var v = getActiveVideo();
+            window.__ytLiteUserPaused = false;
+            window.__ytLiteOverlayGuardUntil = Date.now() + 2000;
+            if (v) {
+              bindVideoEvents(v);
+              if (v.paused && !v.ended) {
+                tryPlayVideoElement(v);
+              }
+              setTimeout(window.__ytLiteCollectAndReport, 100);
             }
-          } catch (e) {}
+            var st = buildStateObject(v);
+            if (v && !v.ended) st.isPlaying = true;
+            return JSON.stringify(st);
+          } catch (e) {
+            return '{}';
+          }
         };
 
         window.__ytLitePauseVideo = function() {
           try {
-            var v = document.querySelector('video');
+            var v = getActiveVideo();
+            window.__ytLiteUserPaused = true;
+            window.__ytLiteOverlayGuardUntil = 0;
             if (v && !v.paused) {
               v.pause();
               setTimeout(window.__ytLiteCollectAndReport, 80);
             }
-          } catch (e) {}
+            var st = buildStateObject(v);
+            st.isPlaying = false;
+            return JSON.stringify(st);
+          } catch (e) {
+            return '{}';
+          }
         };
 
         window.__ytLiteSeekBy = function(deltaSec) {
           try {
-            var v = document.querySelector('video');
-            if (v && isFinite(v.duration)) {
+            var v = getActiveVideo();
+            if (v && isFinite(v.duration) && v.duration > 0) {
               v.currentTime = Math.max(0, Math.min(v.duration, (v.currentTime || 0) + deltaSec));
               setTimeout(window.__ytLiteCollectAndReport, 80);
             }
-          } catch (e) {}
+            return JSON.stringify(buildStateObject(v));
+          } catch (e) {
+            return '{}';
+          }
         };
 
         window.__ytLiteSetSpeed = function(spd) {
           try {
-            var v = document.querySelector('video');
+            var v = getActiveVideo();
             if (v) {
               v.playbackRate = spd;
             }
@@ -481,7 +722,7 @@ object YouTubeOptimizationScripts {
               nextBtn.click();
               return;
             }
-            var v = document.querySelector('video');
+            var v = getActiveVideo();
             if (v && isFinite(v.duration) && v.duration > 5) {
               v.currentTime = Math.min(v.duration - 1, v.currentTime + 15);
             }
@@ -490,7 +731,7 @@ object YouTubeOptimizationScripts {
 
         window.__ytLitePrevVideo = function() {
           try {
-            var v = document.querySelector('video');
+            var v = getActiveVideo();
             if (v && v.currentTime > 5) {
               v.currentTime = 0;
               return;
@@ -576,49 +817,10 @@ object YouTubeOptimizationScripts {
           }
           skipAdsIfPresent();
           fixCommentGifsAndImages();
-          var vid = currentVideoId();
-          var isShorts = location.pathname.indexOf('/shorts/') === 0;
-          var titleEl = document.querySelector('h2.slim-video-information-title span, h2.slim-video-information-title, .slim-video-metadata-header h2, title');
-          var title = titleEl ? (titleEl.innerText || titleEl.textContent || '') : (document.title || 'YouTube Video');
-          title = title.replace(/\s*-\s*YouTube\s*$/i, '').trim() || 'YouTube Video';
-
-          var authorEl = document.querySelector('.slim-owner-channel-name, ytm-slim-owner-renderer .yt-core-attributed-string');
-          var author = authorEl ? (authorEl.innerText || authorEl.textContent || '').trim() : '';
-
-          var videoEl = document.querySelector('video');
-          var isPlaying = false;
-          var currentSec = 0;
-          var durationSec = 0;
-          var vw = isShorts ? 9 : 16;
-          var vh = isShorts ? 16 : 9;
-          var streamUrl = '';
-          if (videoEl) {
-            isPlaying = !videoEl.paused && !videoEl.ended && videoEl.readyState > 1;
-            currentSec = isFinite(videoEl.currentTime) ? Math.floor(videoEl.currentTime) : 0;
-            durationSec = isFinite(videoEl.duration) ? Math.floor(videoEl.duration) : 0;
-            if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
-              vw = videoEl.videoWidth;
-              vh = videoEl.videoHeight;
-            }
-            var rawSrc = videoEl.currentSrc || videoEl.src || '';
-            if (rawSrc && rawSrc.indexOf('http') === 0) {
-              streamUrl = rawSrc;
-            }
+          if (window.__ytLitePipActive) {
+            applyPipVideoLayout();
           }
-
-          var payload = JSON.stringify({
-            url: location.href,
-            videoId: vid,
-            title: title,
-            author: author,
-            isShorts: isShorts,
-            videoWidth: vw,
-            videoHeight: vh,
-            streamUrl: streamUrl,
-            isPlaying: isPlaying,
-            currentSec: currentSec,
-            durationSec: durationSec
-          });
+          var payload = JSON.stringify(buildStateObject());
 
           if (window.__ytLiteLastPayload !== payload) {
             window.__ytLiteLastPayload = payload;
@@ -650,7 +852,7 @@ object YouTubeOptimizationScripts {
           window.addEventListener('popstate', function() {
             checkUrlChange();
           });
-          setInterval(checkUrlChange, 900);
+          setInterval(checkUrlChange, 700);
         }
 
         window.__ytLiteCollectAndReport();

@@ -198,6 +198,7 @@ class MainViewModel(application: Application) :
     if (vid.isBlank()) return false
 
     _floatingOverlaySource.value = null
+    val shouldAutoResume = pb.isPlaying || (ui.isWatchPage && pb.durationSec == 0)
     FloatingOverlayService.startWebOverlay(
       context = app,
       videoId = vid,
@@ -207,6 +208,7 @@ class MainViewModel(application: Application) :
       videoWidth = if (pb.videoWidth > 0) pb.videoWidth else ui.videoMetadata.videoWidth,
       videoHeight = if (pb.videoHeight > 0) pb.videoHeight else ui.videoMetadata.videoHeight,
       forceYoutDash = settings.value.forceYoutDashOverlayLink,
+      autoResume = shouldAutoResume,
     )
     return true
   }
@@ -362,19 +364,23 @@ class MainViewModel(application: Application) :
   }
 
   override fun onNotificationPlayPause() {
-    if (FloatingOverlayService.handleLocalTransportPlayPause()) return
+    if (FloatingOverlayService.handleTransportPlayPause()) return
     val targetWv = webViewRef?.get() ?: SharedWebViewHost.getWebViewOrNull()
     targetWv?.post {
       targetWv.evaluateJavascript(
         "if (window.__ytLiteTogglePlayPause) window.__ytLiteTogglePlayPause();",
-        null,
-      )
+      ) { raw ->
+        val obj = FloatingOverlayService.decodeJsJsonObject(raw)
+        val nowPlaying = obj?.optBoolean("isPlaying", !_playbackState.value.isPlaying)
+          ?: !_playbackState.value.isPlaying
+        _playbackState.update { it.copy(isPlaying = nowPlaying) }
+        syncMediaNotification()
+      }
     }
-    _playbackState.update { it.copy(isPlaying = !it.isPlaying) }
-    syncMediaNotification()
   }
 
   override fun onNotificationNext() {
+    if (FloatingOverlayService.handleTransportNext()) return
     val targetWv = webViewRef?.get() ?: SharedWebViewHost.getWebViewOrNull()
     targetWv?.post {
       targetWv.evaluateJavascript(
@@ -385,6 +391,7 @@ class MainViewModel(application: Application) :
   }
 
   override fun onNotificationPrev() {
+    if (FloatingOverlayService.handleTransportPrev()) return
     val targetWv = webViewRef?.get() ?: SharedWebViewHost.getWebViewOrNull()
     targetWv?.post {
       targetWv.evaluateJavascript(
@@ -395,7 +402,7 @@ class MainViewModel(application: Application) :
   }
 
   override fun onNotificationStop() {
-    if (FloatingOverlayService.handleLocalTransportStop()) {
+    if (FloatingOverlayService.handleTransportStop()) {
       _playbackState.update { it.copy(isPlaying = false, isLocalMedia = false, localItem = null) }
       return
     }
