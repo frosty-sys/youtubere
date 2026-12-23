@@ -23,6 +23,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -130,6 +131,7 @@ fun YouTubeApp(
   val pendingExpandLocalUri by viewModel.pendingExpandLocalUri.collectAsStateWithLifecycle()
   val pendingEnterFullscreen by viewModel.pendingEnterFullscreen.collectAsStateWithLifecycle()
   val initialUrl = remember { viewModel.consumeInitialUrl() }
+  val systemIsDark = isSystemInDarkTheme()
 
   var webView by remember { mutableStateOf<WebView?>(null) }
   var showSosPopup by remember { mutableStateOf(false) }
@@ -256,6 +258,8 @@ fun YouTubeApp(
       initialUrl = initialUrl,
       keepBackgroundAudioAlive =
         settings.mediaNotificationEnabled || settings.backgroundOverlayEnabled,
+      youtubeThemeMode = settings.youtubeThemeMode,
+      systemIsDark = systemIsDark,
       onWebViewReady = { wv ->
         webView = wv
         viewModel.bindWebView(wv)
@@ -610,8 +614,11 @@ fun YouTubeApp(
         onBackgroundOverlayChanged = { viewModel.settingsRepo.setBackgroundOverlayEnabled(it) },
         onOverlayCustomControlsChanged = { viewModel.setOverlayCustomControlsEnabled(it) },
         onOverlayShowNextPrevChanged = { viewModel.setOverlayShowNextPrev(it) },
+        onOverlayDefaultVideoSizeChanged = { viewModel.setOverlayDefaultVideoSizePercent(it) },
+        onOverlayDefaultShortsSizeChanged = { viewModel.setOverlayDefaultShortsSizePercent(it) },
         onCustomFullscreenPlayerChanged = { viewModel.setCustomFullscreenPlayerEnabled(it) },
         onForceYoutDashChanged = { viewModel.settingsRepo.setForceYoutDashOverlayLink(it) },
+        onYouTubeThemeModeChanged = { viewModel.setYouTubeThemeMode(it) },
         onMediaNotificationChanged = { viewModel.setMediaNotificationEnabled(it) },
         onNotifThumbnailChanged = { viewModel.setNotifShowThumbnail(it) },
         onNotifTimeLeftChanged = { viewModel.setNotifShowTimeLeft(it) },

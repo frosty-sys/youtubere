@@ -20,6 +20,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import com.frostysys.youtube.re.model.YouTubeThemeMode
 import java.lang.ref.WeakReference
 
 private const val YOUTUBE_MOBILE_DEFAULT_URL = "https://m.youtube.com/"
@@ -49,6 +50,9 @@ object SharedWebViewHost {
     private set
   @Volatile var overlayKeepNativeControls: Boolean = false
   @Volatile var onOverlayNativeFullscreenCallback: (() -> Unit)? = null
+  @Volatile private var activeThemeMode: YouTubeThemeMode = YouTubeThemeMode.SYSTEM_AUTO
+  @Volatile private var activeSystemIsDark: Boolean = false
+  @Volatile private var lastAppliedCookieSignature: String? = null
 
   private val attemptedDotVideoIds = mutableSetOf<String>()
   @Volatile private var pendingDotFallbackUrl: String? = null
@@ -65,6 +69,82 @@ object SharedWebViewHost {
 
   fun setKeepBackgroundAudioAlive(keepAlive: Boolean) {
     webView?.keepBackgroundAudioAlive = keepAlive
+  }
+
+  fun applyThemeMode(
+    mode: YouTubeThemeMode,
+    systemIsDark: Boolean,
+    allowReloadWhenNonWatch: Boolean = false,
+  ) {
+    val previousSignature = lastAppliedCookieSignature
+    val newSignature = "${mode.name}:$systemIsDark"
+    activeThemeMode = mode
+    activeSystemIsDark = systemIsDark
+    lastAppliedCookieSignature = newSignature
+
+    val wantDark =
+      when (mode) {
+        YouTubeThemeMode.DARK -> true
+        YouTubeThemeMode.LIGHT -> false
+        YouTubeThemeMode.SYSTEM_AUTO -> systemIsDark
+      }
+
+    syncYoutubeThemeCookie(mode)
+    val wv = webView ?: return
+    wv.post {
+      applyWebViewDarkeningSetting(wv.settings, wantDark)
+      wv.setBackgroundColor(if (wantDark) Color.parseColor("#0F0F0F") else Color.WHITE)
+      val js =
+        "if (window.__ytLiteApplyTheme) window.__ytLiteApplyTheme('${mode.jsKey}', $systemIsDark);"
+      wv.evaluateJavascript(js) { _ ->
+        if (allowReloadWhenNonWatch && previousSignature != null && previousSignature != newSignature) {
+          val curUrl = wv.url.orEmpty()
+          val isWatch = YouTubeOptimizationScripts.isWatchUrl(curUrl)
+          if (!isWatch && !isHostedInOverlay && curUrl.contains("youtube.com")) {
+            wv.reload()
+          }
+        }
+      }
+    }
+  }
+
+  private fun syncYoutubeThemeCookie(mode: YouTubeThemeMode) {
+    runCatching {
+      val cm = CookieManager.getInstance()
+      val existingHeader =
+        cm.getCookie("https://m.youtube.com")
+          ?: cm.getCookie("https://www.youtube.com")
+          ?: cm.getCookie("https://youtube.com")
+      val existingPref = YouTubeOptimizationScripts.extractPrefCookieFromHeader(existingHeader)
+      val updatedPref = YouTubeOptimizationScripts.updateYoutubePrefCookieValue(existingPref, mode)
+      val cookieStr =
+        "PREF=$updatedPref; domain=.youtube.com; path=/; max-age=31536000; SameSite=Lax"
+      cm.setCookie("https://m.youtube.com", cookieStr)
+      cm.setCookie("https://www.youtube.com", cookieStr)
+      cm.setCookie("https://youtube.com", cookieStr)
+      cm.flush()
+    }
+  }
+
+  private fun applyWebViewDarkeningSetting(settings: WebSettings, wantDark: Boolean) {
+    runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        settings.isAlgorithmicDarkeningAllowed = wantDark
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        @Suppress("DEPRECATION")
+        settings.forceDark =
+          if (wantDark) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+      }
+    }
+  }
+
+  private fun injectThemeScript(view: WebView?) {
+    val modeKey = activeThemeMode.jsKey
+    val sysDark = activeSystemIsDark
+    view?.evaluateJavascript(
+      "if (window.__ytLiteApplyTheme) window.__ytLiteApplyTheme('$modeKey', $sysDark);",
+      null,
+    )
   }
 
   @SuppressLint("SetJavaScriptEnabled")
@@ -95,6 +175,15 @@ object SharedWebViewHost {
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        syncYoutubeThemeCookie(activeThemeMode)
+
+        val initialWantDark =
+          when (activeThemeMode) {
+            YouTubeThemeMode.DARK -> true
+            YouTubeThemeMode.LIGHT -> false
+            YouTubeThemeMode.SYSTEM_AUTO -> activeSystemIsDark
+          }
+        setBackgroundColor(if (initialWantDark) Color.parseColor("#0F0F0F") else Color.WHITE)
 
         settings.apply {
           javaScriptEnabled = true
@@ -113,6 +202,7 @@ object SharedWebViewHost {
           mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
           userAgentString = userAgentString.replace("; wv", "")
         }
+        applyWebViewDarkeningSetting(settings, initialWantDark)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
@@ -239,6 +329,7 @@ object SharedWebViewHost {
                 view?.evaluateJavascript("window.__ytLiteDisableDotRedirect = true;", null)
               }
               view?.evaluateJavascript(YouTubeOptimizationScripts.CORE_INJECTION_JS, null)
+              injectThemeScript(view)
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -292,6 +383,7 @@ object SharedWebViewHost {
                 view?.evaluateJavascript("window.__ytLiteDisableDotRedirect = true;", null)
               }
               view?.evaluateJavascript(YouTubeOptimizationScripts.CORE_INJECTION_JS, null)
+              injectThemeScript(view)
               if (isHostedInOverlay) {
                 val keepNative = overlayKeepNativeControls
                 view?.evaluateJavascript(

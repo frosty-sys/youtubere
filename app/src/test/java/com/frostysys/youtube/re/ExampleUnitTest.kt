@@ -1,6 +1,7 @@
 package com.frostysys.youtube.re
 
 import com.frostysys.youtube.re.model.AppSettingsState
+import com.frostysys.youtube.re.model.YouTubeThemeMode
 import com.frostysys.youtube.re.playback.FloatingOverlayService
 import com.frostysys.youtube.re.update.AppUpdateManager
 import com.frostysys.youtube.re.webview.YouTubeOptimizationScripts
@@ -24,6 +25,9 @@ class ExampleUnitTest {
     assertTrue(defaults.backgroundOverlayEnabled)
     assertTrue(defaults.overlayCustomControlsEnabled)
     assertFalse(defaults.overlayShowNextPrev)
+    assertEquals(78, defaults.overlayDefaultVideoSizePercent)
+    assertEquals(44, defaults.overlayDefaultShortsSizePercent)
+    assertEquals(YouTubeThemeMode.SYSTEM_AUTO, defaults.youtubeThemeMode)
     assertFalse(defaults.forceYoutDashOverlayLink)
   }
 
@@ -66,8 +70,74 @@ class ExampleUnitTest {
     assertTrue(js.contains("window.__ytLiteEnsureOverlayPlaying"))
     assertTrue(js.contains("window.__ytLiteRequestFullscreen"))
     assertTrue(js.contains("onOverlayFullscreenRequested"))
+    assertTrue(js.contains("window.__ytLiteApplyTheme"))
     assertTrue(js.contains("window.__ytLiteGetState"))
     assertTrue(js.contains("window.__ytLiteUserPaused"))
+  }
+
+  @Test
+  fun overlaySizing_allowsLargerShortsZoomAndSeparateDefaults() {
+    val (shortsMaxW, shortsMaxH) = YouTubeOptimizationScripts.overlayMaxFractions(vertical = true)
+    val (videoMaxW, videoMaxH) = YouTubeOptimizationScripts.overlayMaxFractions(vertical = false)
+    assertTrue(shortsMaxW > 0.72f && shortsMaxW <= 0.88f)
+    assertTrue(shortsMaxH > 0.72f && shortsMaxH <= 0.86f)
+    assertEquals(0.96f, videoMaxW, 0.001f)
+    assertEquals(0.56f, videoMaxH, 0.001f)
+
+    assertEquals(
+      0.64f,
+      YouTubeOptimizationScripts.computeDefaultOverlayWidthFraction(
+        vertical = true,
+        isDeviceLandscape = false,
+        videoDefaultPercent = 55,
+        shortsDefaultPercent = 64,
+      ),
+      0.001f,
+    )
+    assertEquals(
+      0.55f,
+      YouTubeOptimizationScripts.computeDefaultOverlayWidthFraction(
+        vertical = false,
+        isDeviceLandscape = false,
+        videoDefaultPercent = 55,
+        shortsDefaultPercent = 64,
+      ),
+      0.001f,
+    )
+  }
+
+  @Test
+  fun youtubePrefCookie_updatesThemeBitmaskWithoutClobberingOtherPrefs() {
+    val dark =
+      YouTubeOptimizationScripts.updateYoutubePrefCookieValue(
+        existingPref = "tz=America.Los_Angeles&hl=en",
+        mode = YouTubeThemeMode.DARK,
+      )
+    assertTrue(dark.contains("tz=America.Los_Angeles"))
+    assertTrue(dark.contains("hl=en"))
+    assertTrue(dark.contains("f6=400"))
+
+    val light =
+      YouTubeOptimizationScripts.updateYoutubePrefCookieValue(
+        existingPref = dark,
+        mode = YouTubeThemeMode.LIGHT,
+      )
+    assertTrue(light.contains("hl=en"))
+    assertTrue(light.contains("f6=80000"))
+    assertFalse(light.contains("f6=400"))
+
+    val auto =
+      YouTubeOptimizationScripts.updateYoutubePrefCookieValue(
+        existingPref = light,
+        mode = YouTubeThemeMode.SYSTEM_AUTO,
+      )
+    assertTrue(auto.contains("hl=en"))
+    assertFalse(auto.contains("f6="))
+
+    assertEquals(
+      "hl=en&f6=400",
+      YouTubeOptimizationScripts.extractPrefCookieFromHeader("VISITOR_INFO1_LIVE=xyz; PREF=hl=en&f6=400; YSC=abc"),
+    )
   }
 
   @Test

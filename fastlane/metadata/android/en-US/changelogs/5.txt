@@ -1,0 +1,4 @@
+- Raised the maximum pinch-to-zoom limit slightly for Shorts in the floating background player (keeping regular video limits unchanged)
+- Added separate Settings sliders for default normal video and Shorts floating overlay sizes
+- Added YouTube Website Theme selector (System Auto, Light, Dark) using native theme mode first with fallback only if needed
+- Fixed YouTube staying in light mode when the device is in dark mode

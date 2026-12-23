@@ -21,6 +21,12 @@ enum class DownloadSourceMode(val label: String) {
   URL_TEMPLATE("URL Template ({url} / {id})"),
 }
 
+enum class YouTubeThemeMode(val label: String, val jsKey: String) {
+  SYSTEM_AUTO("System Auto", "auto"),
+  LIGHT("Light", "light"),
+  DARK("Dark", "dark"),
+}
+
 data class DownloadSource(
   val id: String,
   val name: String,
@@ -195,8 +201,11 @@ data class AppSettingsState(
   val backgroundOverlayEnabled: Boolean = true,
   val overlayCustomControlsEnabled: Boolean = true,
   val overlayShowNextPrev: Boolean = false,
+  val overlayDefaultVideoSizePercent: Int = 78,
+  val overlayDefaultShortsSizePercent: Int = 44,
   val customFullscreenPlayerEnabled: Boolean = true,
   val forceYoutDashOverlayLink: Boolean = false,
+  val youtubeThemeMode: YouTubeThemeMode = YouTubeThemeMode.SYSTEM_AUTO,
   val mediaNotificationEnabled: Boolean = true,
   val notifShowThumbnail: Boolean = true,
   val notifShowTimeLeft: Boolean = true,

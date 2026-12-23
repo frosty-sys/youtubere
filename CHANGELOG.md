@@ -2,6 +2,19 @@
 
 All notable changes to **YouTube!** (`com.frostysys.youtube.re`) are documented in this file.
 
+## [0.05] - 2026-12-22
+
+### Added
+- Separate default floating overlay size sliders in Settings for normal videos (`45%`–`95%`) and Shorts (`30%`–`82%`), scaled proportionally in landscape.
+- YouTube Website Theme selector (`System Auto`, `Light`, `Dark`) in Settings (`Appearance`), applying YouTube's native theme preferences first (`PREF` cookie `f6` bitmask, `dark` attribute, `color-scheme`, and WebView darkening) with fallback styling only if native theming does not activate.
+- Fastlane store changelog (`5.txt`) and `v0.05` release metadata.
+
+### Changed
+- Raised the maximum pinch-to-zoom cap slightly for Shorts in the floating overlay (`84%` width / `82%` height) while keeping regular video limits unchanged.
+
+### Fixed
+- Fixed YouTube staying in light mode when the device is in dark mode by syncing native YouTube theme preferences and WebView dark mode settings.
+
 ## [0.04] - 2026-12-13
 
 ### Added

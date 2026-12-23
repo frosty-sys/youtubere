@@ -91,6 +91,8 @@ class FloatingOverlayService : Service() {
     const val EXTRA_AUTO_RESUME = "extra_auto_resume"
     const val EXTRA_USE_CUSTOM_CONTROLS = "extra_use_custom_controls"
     const val EXTRA_SHOW_NEXT_PREV = "extra_show_next_prev"
+    const val EXTRA_DEFAULT_VIDEO_SIZE_PCT = "extra_default_video_size_pct"
+    const val EXTRA_DEFAULT_SHORTS_SIZE_PCT = "extra_default_shorts_size_pct"
 
     const val EXTRA_LOCAL_URI = "extra_local_uri"
     const val EXTRA_LOCAL_PATH = "extra_local_path"
@@ -164,6 +166,8 @@ class FloatingOverlayService : Service() {
       autoResume: Boolean = true,
       useCustomControls: Boolean = true,
       showNextPrev: Boolean = false,
+      defaultVideoSizePercent: Int = 78,
+      defaultShortsSizePercent: Int = 44,
     ) {
       val intent =
         Intent(context, FloatingOverlayService::class.java).apply {
@@ -178,6 +182,8 @@ class FloatingOverlayService : Service() {
           putExtra(EXTRA_AUTO_RESUME, autoResume)
           putExtra(EXTRA_USE_CUSTOM_CONTROLS, useCustomControls)
           putExtra(EXTRA_SHOW_NEXT_PREV, showNextPrev)
+          putExtra(EXTRA_DEFAULT_VIDEO_SIZE_PCT, defaultVideoSizePercent.coerceIn(45, 95))
+          putExtra(EXTRA_DEFAULT_SHORTS_SIZE_PCT, defaultShortsSizePercent.coerceIn(30, 82))
         }
       startServiceCompat(context, intent)
     }
@@ -186,6 +192,8 @@ class FloatingOverlayService : Service() {
       context: Context,
       item: SavedDownloadItem,
       startPositionMs: Int = 0,
+      defaultVideoSizePercent: Int = 78,
+      defaultShortsSizePercent: Int = 44,
     ) {
       val intent =
         Intent(context, FloatingOverlayService::class.java).apply {
@@ -194,6 +202,8 @@ class FloatingOverlayService : Service() {
           putExtra(EXTRA_LOCAL_URI, item.uriString)
           putExtra(EXTRA_LOCAL_PATH, item.absolutePath)
           putExtra(EXTRA_LOCAL_START_MS, startPositionMs)
+          putExtra(EXTRA_DEFAULT_VIDEO_SIZE_PCT, defaultVideoSizePercent.coerceIn(45, 95))
+          putExtra(EXTRA_DEFAULT_SHORTS_SIZE_PCT, defaultShortsSizePercent.coerceIn(30, 82))
         }
       startServiceCompat(context, intent)
     }
@@ -279,6 +289,8 @@ class FloatingOverlayService : Service() {
   private var videoAspectRatio: Float = 16f / 9f
   private var useCustomControls: Boolean = true
   private var showNextPrevControls: Boolean = false
+  private var defaultVideoSizePercent: Int = 78
+  private var defaultShortsSizePercent: Int = 44
   private var userPinchedWidthPx: Int? = null
   private var baseDefaultWidthPx: Int = 0
   private var hudVisible: Boolean = true
@@ -375,6 +387,8 @@ class FloatingOverlayService : Service() {
         videoAspectRatio = 16f / 9f
         useCustomControls = true
         showNextPrevControls = false
+        defaultVideoSizePercent = intent.getIntExtra(EXTRA_DEFAULT_VIDEO_SIZE_PCT, 78).coerceIn(45, 95)
+        defaultShortsSizePercent = intent.getIntExtra(EXTRA_DEFAULT_SHORTS_SIZE_PCT, 44).coerceIn(30, 82)
         isCurrentlyPlaying = true
         userExplicitlyPaused = false
         mode = OverlayMode.LOCAL_MEDIA
@@ -393,6 +407,10 @@ class FloatingOverlayService : Service() {
         val autoResume = intent?.getBooleanExtra(EXTRA_AUTO_RESUME, true) ?: true
         useCustomControls = intent?.getBooleanExtra(EXTRA_USE_CUSTOM_CONTROLS, true) ?: true
         showNextPrevControls = intent?.getBooleanExtra(EXTRA_SHOW_NEXT_PREV, false) ?: false
+        defaultVideoSizePercent =
+          (intent?.getIntExtra(EXTRA_DEFAULT_VIDEO_SIZE_PCT, 78) ?: 78).coerceIn(45, 95)
+        defaultShortsSizePercent =
+          (intent?.getIntExtra(EXTRA_DEFAULT_SHORTS_SIZE_PCT, 44) ?: 44).coerceIn(30, 82)
         isCurrentlyPlaying = autoResume
         userExplicitlyPaused = !autoResume
         lastAutoRecoveryAtMs = 0L
@@ -448,10 +466,9 @@ class FloatingOverlayService : Service() {
     val screenH = dm.heightPixels
     val vertical = isShorts || videoAspectRatio < 0.85f
     val minW = if (vertical) dp(128) else dp(164)
-    val maxW =
-      if (vertical) (screenW * 0.72f).roundToInt().coerceAtLeast(dp(180))
-      else (screenW * 0.96f).roundToInt().coerceAtLeast(dp(220))
-    val maxH = (screenH * if (vertical) 0.72f else 0.56f).roundToInt()
+    val (maxWFrac, maxHFrac) = YouTubeOptimizationScripts.overlayMaxFractions(vertical)
+    val maxW = (screenW * maxWFrac).roundToInt().coerceAtLeast(if (vertical) dp(196) else dp(220))
+    val maxH = (screenH * maxHFrac).roundToInt()
     val ratio = if (vertical) videoAspectRatio.coerceIn(0.45f, 0.82f) else videoAspectRatio.coerceIn(1.22f, 2.25f)
 
     var w = desiredWidthPx.coerceIn(minW, maxW)
@@ -471,11 +488,12 @@ class FloatingOverlayService : Service() {
     val vertical = isShorts || videoAspectRatio < 0.85f
 
     val defaultFraction =
-      if (vertical) {
-        if (isDeviceLandscape) 0.26f else 0.44f
-      } else {
-        if (isDeviceLandscape) 0.48f else 0.78f
-      }
+      YouTubeOptimizationScripts.computeDefaultOverlayWidthFraction(
+        vertical = vertical,
+        isDeviceLandscape = isDeviceLandscape,
+        videoDefaultPercent = defaultVideoSizePercent,
+        shortsDefaultPercent = defaultShortsSizePercent,
+      )
     val defaultW = (screenW * defaultFraction).roundToInt()
     baseDefaultWidthPx = computeBoundsForWidth(defaultW).first
 
@@ -1069,7 +1087,7 @@ class FloatingOverlayService : Service() {
   private fun showScalePercentageBadge(currentWidthPx: Int) {
     val badge = scaleBadgeView ?: return
     val base = baseDefaultWidthPx.coerceAtLeast(1)
-    val pct = ((currentWidthPx.toFloat() / base.toFloat()) * 100f).roundToInt().coerceIn(45, 220)
+    val pct = ((currentWidthPx.toFloat() / base.toFloat()) * 100f).roundToInt().coerceIn(40, 260)
     badge.text = "$pct%"
     mainHandler.removeCallbacks(hideScaleBadgeRunnable)
     if (badge.visibility != View.VISIBLE || badge.alpha < 0.95f) {
@@ -1756,6 +1774,9 @@ class FloatingOverlayService : Service() {
     val computedRatio =
       YouTubeOptimizationScripts.computeVideoAspectRatio(newIsShorts, vw, vh)
     if (!isAudioOnly && (newIsShorts != isShorts || abs(computedRatio - videoAspectRatio) > 0.22f)) {
+      if (newIsShorts != isShorts) {
+        userPinchedWidthPx = null
+      }
       isShorts = newIsShorts
       videoAspectRatio = computedRatio
       applyCurrentDimensionsLayout()

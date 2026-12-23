@@ -47,6 +47,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -79,6 +81,7 @@ import com.frostysys.youtube.re.model.DownloadSource
 import com.frostysys.youtube.re.model.DownloadSourceMode
 import com.frostysys.youtube.re.model.SettingsCategory
 import com.frostysys.youtube.re.model.UpdateCheckState
+import com.frostysys.youtube.re.model.YouTubeThemeMode
 import com.frostysys.youtube.re.playback.OverlayPermissionHelper
 import com.frostysys.youtube.re.settings.DefaultLinkHandlerHelper
 import com.frostysys.youtube.re.ui.theme.YouTubeRed
@@ -110,8 +113,11 @@ fun FullSettingsDialog(
   onBackgroundOverlayChanged: (Boolean) -> Unit,
   onOverlayCustomControlsChanged: (Boolean) -> Unit = {},
   onOverlayShowNextPrevChanged: (Boolean) -> Unit = {},
+  onOverlayDefaultVideoSizeChanged: (Int) -> Unit = {},
+  onOverlayDefaultShortsSizeChanged: (Int) -> Unit = {},
   onCustomFullscreenPlayerChanged: (Boolean) -> Unit = {},
   onForceYoutDashChanged: (Boolean) -> Unit,
+  onYouTubeThemeModeChanged: (YouTubeThemeMode) -> Unit = {},
   onMediaNotificationChanged: (Boolean) -> Unit,
   onNotifThumbnailChanged: (Boolean) -> Unit,
   onNotifTimeLeftChanged: (Boolean) -> Unit,
@@ -442,6 +448,29 @@ fun FullSettingsDialog(
                   onCheckedChange = onForceYoutDashChanged,
                   testTag = "settings_force_yout_dash_switch",
                 )
+
+                HorizontalDivider(
+                  color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                  modifier = Modifier.padding(vertical = 8.dp),
+                )
+
+                OverlaySizeSliderRow(
+                  label = "Default Video Overlay Size",
+                  percent = settings.overlayDefaultVideoSizePercent,
+                  valueRange = 45f..95f,
+                  onPercentChange = onOverlayDefaultVideoSizeChanged,
+                  testTag = "settings_overlay_video_size_slider",
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                OverlaySizeSliderRow(
+                  label = "Default Shorts Overlay Size",
+                  percent = settings.overlayDefaultShortsSizePercent,
+                  valueRange = 30f..82f,
+                  onPercentChange = onOverlayDefaultShortsSizeChanged,
+                  testTag = "settings_overlay_shorts_size_slider",
+                )
               }
             }
           }
@@ -677,6 +706,50 @@ fun FullSettingsDialog(
                 icon = Icons.Rounded.AutoAwesome,
                 title = "Appearance",
               ) {
+                Text(
+                  text = "YouTube Website Theme",
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                  modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  YouTubeThemeMode.entries.forEach { mode ->
+                    val selected = settings.youtubeThemeMode == mode
+                    FilterChip(
+                      selected = selected,
+                      onClick = { onYouTubeThemeModeChanged(mode) },
+                      label = { Text(mode.label, fontWeight = FontWeight.SemiBold) },
+                      leadingIcon =
+                        if (selected) {
+                          {
+                            Icon(
+                              imageVector = Icons.Rounded.CheckCircle,
+                              contentDescription = null,
+                              modifier = Modifier.size(16.dp),
+                            )
+                          }
+                        } else {
+                          null
+                        },
+                      colors =
+                        FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = YouTubeRed,
+                          selectedLabelColor = Color.White,
+                          selectedLeadingIconColor = Color.White,
+                        ),
+                      modifier = Modifier.testTag("settings_theme_chip_${mode.jsKey}"),
+                    )
+                  }
+                }
+
+                HorizontalDivider(
+                  color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                  modifier = Modifier.padding(vertical = 8.dp),
+                )
+
                 SettingsToggleRow(
                   label = "Animation Around YouTube Logo",
                   checked = settings.logoAnimationEnabled,
@@ -1222,6 +1295,54 @@ private fun SettingsToggleRow(
           checkedTrackColor = YouTubeRed,
         ),
       modifier = Modifier.testTag(testTag),
+    )
+  }
+}
+
+@Composable
+private fun OverlaySizeSliderRow(
+  label: String,
+  percent: Int,
+  valueRange: ClosedFloatingPointRange<Float>,
+  onPercentChange: (Int) -> Unit,
+  testTag: String,
+) {
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.weight(1f),
+      )
+      Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = YouTubeRed.copy(alpha = 0.14f),
+      ) {
+        Text(
+          text = "$percent%",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          color = YouTubeRed,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+      }
+    }
+    Slider(
+      value = percent.toFloat().coerceIn(valueRange.start, valueRange.endInclusive),
+      onValueChange = { onPercentChange(it.toInt()) },
+      valueRange = valueRange,
+      colors =
+        SliderDefaults.colors(
+          thumbColor = YouTubeRed,
+          activeTrackColor = YouTubeRed,
+          inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
+        ),
+      modifier = Modifier.fillMaxWidth().testTag(testTag),
     )
   }
 }

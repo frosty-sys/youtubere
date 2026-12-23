@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import com.frostysys.youtube.re.model.YouTubeThemeMode
 
 private const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
 
@@ -96,6 +97,8 @@ fun YouTubeWebViewContainer(
   modifier: Modifier = Modifier,
   initialUrl: String = YOUTUBE_MOBILE_URL,
   keepBackgroundAudioAlive: Boolean = true,
+  youtubeThemeMode: YouTubeThemeMode = YouTubeThemeMode.SYSTEM_AUTO,
+  systemIsDark: Boolean = false,
   onWebViewReady: (WebView) -> Unit,
   onProgressChanged: (Int) -> Unit,
   onPageStarted: (String) -> Unit,
@@ -138,6 +141,11 @@ fun YouTubeWebViewContainer(
 
   val webView = remember {
     SharedWebViewHost.updateCallbacks(callbacks)
+    SharedWebViewHost.applyThemeMode(
+      mode = youtubeThemeMode,
+      systemIsDark = systemIsDark,
+      allowReloadWhenNonWatch = false,
+    )
     SharedWebViewHost.getOrCreateWebView(context, initialUrl.ifBlank { YOUTUBE_MOBILE_URL })
   }
 
@@ -150,6 +158,14 @@ fun YouTubeWebViewContainer(
 
   LaunchedEffect(keepBackgroundAudioAlive) {
     SharedWebViewHost.setKeepBackgroundAudioAlive(keepBackgroundAudioAlive)
+  }
+
+  LaunchedEffect(youtubeThemeMode, systemIsDark) {
+    SharedWebViewHost.applyThemeMode(
+      mode = youtubeThemeMode,
+      systemIsDark = systemIsDark,
+      allowReloadWhenNonWatch = true,
+    )
   }
 
   LaunchedEffect(webView) { onWebViewReady(webView) }

@@ -5,6 +5,7 @@ import android.webkit.CookieManager
 import com.frostysys.youtube.re.model.AppSettingsState
 import com.frostysys.youtube.re.model.DownloadSource
 import com.frostysys.youtube.re.model.DownloadSourceMode
+import com.frostysys.youtube.re.model.YouTubeThemeMode
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,8 +28,11 @@ class AppSettingsRepository(context: Context) {
     private const val KEY_BG_OVERLAY = "bg_overlay_enabled"
     private const val KEY_OVERLAY_CUSTOM_CONTROLS = "overlay_custom_controls_enabled"
     private const val KEY_OVERLAY_SHOW_NEXT_PREV = "overlay_show_next_prev"
+    private const val KEY_OVERLAY_DEFAULT_VIDEO_SIZE_PCT = "overlay_default_video_size_pct"
+    private const val KEY_OVERLAY_DEFAULT_SHORTS_SIZE_PCT = "overlay_default_shorts_size_pct"
     private const val KEY_CUSTOM_FULLSCREEN_PLAYER = "custom_fullscreen_player_enabled"
     private const val KEY_FORCE_YOUT_DASH = "force_yout_dash_overlay"
+    private const val KEY_YOUTUBE_THEME_MODE = "youtube_theme_mode_v1"
     private const val KEY_MEDIA_NOTIF = "media_notification_enabled"
     private const val KEY_NOTIF_THUMBNAIL = "notif_show_thumbnail"
     private const val KEY_NOTIF_TIME_LEFT = "notif_show_time_left"
@@ -67,8 +71,19 @@ class AppSettingsRepository(context: Context) {
           backgroundOverlayEnabled = prefs.getBoolean(KEY_BG_OVERLAY, true),
           overlayCustomControlsEnabled = prefs.getBoolean(KEY_OVERLAY_CUSTOM_CONTROLS, true),
           overlayShowNextPrev = prefs.getBoolean(KEY_OVERLAY_SHOW_NEXT_PREV, false),
+          overlayDefaultVideoSizePercent =
+            prefs.getInt(KEY_OVERLAY_DEFAULT_VIDEO_SIZE_PCT, 78).coerceIn(45, 95),
+          overlayDefaultShortsSizePercent =
+            prefs.getInt(KEY_OVERLAY_DEFAULT_SHORTS_SIZE_PCT, 44).coerceIn(30, 82),
           customFullscreenPlayerEnabled = prefs.getBoolean(KEY_CUSTOM_FULLSCREEN_PLAYER, true),
           forceYoutDashOverlayLink = prefs.getBoolean(KEY_FORCE_YOUT_DASH, false),
+          youtubeThemeMode =
+            runCatching {
+              YouTubeThemeMode.valueOf(
+                prefs.getString(KEY_YOUTUBE_THEME_MODE, YouTubeThemeMode.SYSTEM_AUTO.name)
+                  ?: YouTubeThemeMode.SYSTEM_AUTO.name
+              )
+            }.getOrDefault(YouTubeThemeMode.SYSTEM_AUTO),
           mediaNotificationEnabled = prefs.getBoolean(KEY_MEDIA_NOTIF, true),
           notifShowThumbnail = prefs.getBoolean(KEY_NOTIF_THUMBNAIL, true),
           notifShowTimeLeft = prefs.getBoolean(KEY_NOTIF_TIME_LEFT, true),
@@ -260,6 +275,18 @@ class AppSettingsRepository(context: Context) {
     _settings.update { it.copy(overlayShowNextPrev = enabled) }
   }
 
+  fun setOverlayDefaultVideoSizePercent(percent: Int) {
+    val clamped = percent.coerceIn(45, 95)
+    prefs.edit().putInt(KEY_OVERLAY_DEFAULT_VIDEO_SIZE_PCT, clamped).apply()
+    _settings.update { it.copy(overlayDefaultVideoSizePercent = clamped) }
+  }
+
+  fun setOverlayDefaultShortsSizePercent(percent: Int) {
+    val clamped = percent.coerceIn(30, 82)
+    prefs.edit().putInt(KEY_OVERLAY_DEFAULT_SHORTS_SIZE_PCT, clamped).apply()
+    _settings.update { it.copy(overlayDefaultShortsSizePercent = clamped) }
+  }
+
   fun setCustomFullscreenPlayerEnabled(enabled: Boolean) {
     prefs.edit().putBoolean(KEY_CUSTOM_FULLSCREEN_PLAYER, enabled).apply()
     _settings.update { it.copy(customFullscreenPlayerEnabled = enabled) }
@@ -268,6 +295,11 @@ class AppSettingsRepository(context: Context) {
   fun setForceYoutDashOverlayLink(enabled: Boolean) {
     prefs.edit().putBoolean(KEY_FORCE_YOUT_DASH, enabled).apply()
     _settings.update { it.copy(forceYoutDashOverlayLink = enabled) }
+  }
+
+  fun setYouTubeThemeMode(mode: YouTubeThemeMode) {
+    prefs.edit().putString(KEY_YOUTUBE_THEME_MODE, mode.name).apply()
+    _settings.update { it.copy(youtubeThemeMode = mode) }
   }
 
   fun setMediaNotificationEnabled(enabled: Boolean) {

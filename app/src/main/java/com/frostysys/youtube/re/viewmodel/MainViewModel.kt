@@ -20,6 +20,7 @@ import com.frostysys.youtube.re.model.SavedDownloadItem
 import com.frostysys.youtube.re.model.UpdateCheckState
 import com.frostysys.youtube.re.model.VideoMetadata
 import com.frostysys.youtube.re.model.WebUiState
+import com.frostysys.youtube.re.model.YouTubeThemeMode
 import com.frostysys.youtube.re.network.NetworkMonitor
 import com.frostysys.youtube.re.playback.BackgroundMediaController
 import com.frostysys.youtube.re.playback.FloatingOverlayService
@@ -175,6 +176,18 @@ class MainViewModel(application: Application) :
     settingsRepo.setOverlayShowNextPrev(enabled)
   }
 
+  fun setOverlayDefaultVideoSizePercent(percent: Int) {
+    settingsRepo.setOverlayDefaultVideoSizePercent(percent)
+  }
+
+  fun setOverlayDefaultShortsSizePercent(percent: Int) {
+    settingsRepo.setOverlayDefaultShortsSizePercent(percent)
+  }
+
+  fun setYouTubeThemeMode(mode: YouTubeThemeMode) {
+    settingsRepo.setYouTubeThemeMode(mode)
+  }
+
   fun setMediaNotificationEnabled(enabled: Boolean) {
     settingsRepo.setMediaNotificationEnabled(enabled)
     syncMediaNotification()
@@ -209,6 +222,8 @@ class MainViewModel(application: Application) :
         context = app,
         item = localItem,
         startPositionMs = localOverlay?.startPositionMs ?: (pb.currentPositionSec * 1000),
+        defaultVideoSizePercent = settings.value.overlayDefaultVideoSizePercent,
+        defaultShortsSizePercent = settings.value.overlayDefaultShortsSizePercent,
       )
       return true
     }
@@ -230,6 +245,8 @@ class MainViewModel(application: Application) :
       autoResume = shouldAutoResume,
       useCustomControls = settings.value.overlayCustomControlsEnabled,
       showNextPrev = settings.value.overlayShowNextPrev,
+      defaultVideoSizePercent = settings.value.overlayDefaultVideoSizePercent,
+      defaultShortsSizePercent = settings.value.overlayDefaultShortsSizePercent,
     )
     return true
   }
@@ -299,6 +316,8 @@ class MainViewModel(application: Application) :
         context = app,
         item = item,
         startPositionMs = startPositionMs,
+        defaultVideoSizePercent = settings.value.overlayDefaultVideoSizePercent,
+        defaultShortsSizePercent = settings.value.overlayDefaultShortsSizePercent,
       )
       return
     }

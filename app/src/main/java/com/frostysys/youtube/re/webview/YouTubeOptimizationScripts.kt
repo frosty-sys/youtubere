@@ -2,6 +2,7 @@ package com.frostysys.youtube.re.webview
 
 import android.net.Uri
 import android.webkit.WebResourceResponse
+import com.frostysys.youtube.re.model.YouTubeThemeMode
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -95,6 +96,76 @@ object YouTubeOptimizationScripts {
       return (videoWidth.toFloat() / videoHeight.toFloat()).coerceIn(0.48f, 2.2f)
     }
     return 16f / 9f
+  }
+
+  /**
+   * Returns (maxWidthFraction, maxHeightFraction) for the floating overlay.
+   * Shorts allow a slightly larger cap so vertical videos remain comfortable on mobile screens.
+   */
+  fun overlayMaxFractions(vertical: Boolean): Pair<Float, Float> =
+    if (vertical) 0.84f to 0.82f else 0.96f to 0.56f
+
+  /**
+   * Computes the default overlay width fraction of screen width from user-configured portrait
+   * percentages while scaling proportionally in landscape orientation.
+   */
+  fun computeDefaultOverlayWidthFraction(
+    vertical: Boolean,
+    isDeviceLandscape: Boolean,
+    videoDefaultPercent: Int,
+    shortsDefaultPercent: Int,
+  ): Float {
+    return if (vertical) {
+      val portraitFrac = (shortsDefaultPercent.coerceIn(30, 82) / 100f)
+      if (isDeviceLandscape) (portraitFrac * 0.60f).coerceIn(0.20f, 0.48f) else portraitFrac
+    } else {
+      val portraitFrac = (videoDefaultPercent.coerceIn(45, 95) / 100f)
+      if (isDeviceLandscape) (portraitFrac * 0.62f).coerceIn(0.28f, 0.64f) else portraitFrac
+    }
+  }
+
+  /**
+   * Updates only YouTube's `f6` theme bitmask inside an existing `PREF` cookie value while
+   * preserving all other preferences (language, region, autoplay, etc.).
+   *
+   * - `DARK`: sets bit `0x400` and clears `0x80000` (YouTube native dark theme)
+   * - `LIGHT`: clears bit `0x400` and sets `0x80000` (YouTube native light theme)
+   * - `SYSTEM_AUTO`: clears both `0x400` and `0x80000` (YouTube follows device theme)
+   */
+  fun updateYoutubePrefCookieValue(existingPref: String?, mode: YouTubeThemeMode): String {
+    val entries = linkedMapOf<String, String>()
+    if (!existingPref.isNullOrBlank()) {
+      existingPref.split("&").forEach { part ->
+        val idx = part.indexOf('=')
+        if (idx > 0) {
+          val k = part.substring(0, idx).trim()
+          val v = part.substring(idx + 1).trim()
+          if (k.isNotEmpty()) entries[k] = v
+        }
+      }
+    }
+    val currentF6 = entries["f6"]?.toLongOrNull(16) ?: 0L
+    val cleared = currentF6 and (0x400L or 0x80000L).inv()
+    val updatedF6 =
+      when (mode) {
+        YouTubeThemeMode.DARK -> cleared or 0x400L
+        YouTubeThemeMode.LIGHT -> cleared or 0x80000L
+        YouTubeThemeMode.SYSTEM_AUTO -> cleared
+      }
+    if (updatedF6 == 0L) {
+      entries.remove("f6")
+    } else {
+      entries["f6"] = updatedF6.toString(16)
+    }
+    return entries.entries.joinToString("&") { "${it.key}=${it.value}" }
+  }
+
+  fun extractPrefCookieFromHeader(cookieHeader: String?): String? {
+    if (cookieHeader.isNullOrBlank()) return null
+    return cookieHeader.split(";")
+      .map { it.trim() }
+      .firstOrNull { it.startsWith("PREF=") }
+      ?.removePrefix("PREF=")
   }
 
   fun isNonShortsVideoUrl(url: String?): Boolean {
@@ -1267,6 +1338,195 @@ object YouTubeOptimizationScripts {
             checkUrlChange();
           });
           setInterval(checkUrlChange, 1000);
+        }
+
+        function parseRgbLuminance(colorStr) {
+          if (!colorStr) return null;
+          var m = colorStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
+          if (!m) return null;
+          var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+          if (a < 0.05) return null;
+          var r = parseInt(m[1], 10) / 255;
+          var g = parseInt(m[2], 10) / 255;
+          var b = parseInt(m[3], 10) / 255;
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+
+        function measurePageLuminance() {
+          var targets = [
+            document.querySelector('ytm-app'),
+            document.body,
+            document.documentElement
+          ];
+          for (var i = 0; i < targets.length; i++) {
+            var el = targets[i];
+            if (!el) continue;
+            var lum = parseRgbLuminance(getComputedStyle(el).backgroundColor);
+            if (lum !== null) return lum;
+          }
+          return null;
+        }
+
+        function syncNativePrefCookie(wantMode) {
+          try {
+            var host = location.hostname.toLowerCase();
+            if (host.indexOf('youtube.com') === -1) return;
+            var match = document.cookie.match(/(?:^|;\s*)PREF=([^;]*)/);
+            var existing = match ? match[1] : '';
+            var parts = existing ? existing.split('&') : [];
+            var map = {};
+            var order = [];
+            for (var i = 0; i < parts.length; i++) {
+              var eq = parts[i].indexOf('=');
+              if (eq > 0) {
+                var k = parts[i].slice(0, eq).trim();
+                var v = parts[i].slice(eq + 1).trim();
+                if (k && !(k in map)) order.push(k);
+                if (k) map[k] = v;
+              }
+            }
+            var cur = map['f6'] ? parseInt(map['f6'], 16) : 0;
+            if (isNaN(cur)) cur = 0;
+            var cleared = cur & ~(0x400 | 0x80000);
+            var next = cleared;
+            if (wantMode === 'dark') next = cleared | 0x400;
+            else if (wantMode === 'light') next = cleared | 0x80000;
+            if (next === 0) {
+              delete map['f6'];
+            } else {
+              if (!('f6' in map)) order.push('f6');
+              map['f6'] = next.toString(16);
+            }
+            var out = [];
+            for (var j = 0; j < order.length; j++) {
+              var key = order[j];
+              if (key in map) out.push(key + '=' + map[key]);
+            }
+            document.cookie = 'PREF=' + out.join('&') + '; domain=.youtube.com; path=/; max-age=31536000; SameSite=Lax';
+          } catch (eC) {}
+        }
+
+        function removeThemeFallbackStyle() {
+          var existing = document.getElementById('yt-lite-theme-fallback');
+          if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+        }
+
+        function applyThemeFallbackStyle(wantDark) {
+          removeThemeFallbackStyle();
+          var style = document.createElement('style');
+          style.id = 'yt-lite-theme-fallback';
+          if (wantDark) {
+            style.textContent =
+              'html, body, ytm-app, ytm-browse, ytm-watch, ytm-search, #app, ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, .mobile-topbar-header, .pivot-bar-item-tab, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-item-section-renderer, ytm-section-list-renderer, ytm-single-column-watch-next-results-renderer, ytm-engagement-panel-section-list-renderer, ytm-comment-thread-renderer, ytm-comment-renderer, .bottom-sheet-container, ytm-bottom-sheet-renderer, tp-yt-paper-dialog {' +
+              '  background-color: #0f0f0f !important;' +
+              '  color: #f1f1f1 !important;' +
+              '}' +
+              'ytm-app *:not(video):not(img):not(canvas):not(svg):not(path):not(.ytp-progress-bar):not(.ytp-play-progress):not(.ytp-scrubber-button) {' +
+              '  border-color: rgba(255,255,255,0.12) !important;' +
+              '}' +
+              'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-pivot-bar-renderer {' +
+              '  background: #0f0f0f !important;' +
+              '  color: #f1f1f1 !important;' +
+              '}' +
+              'h1, h2, h3, h4, .media-item-headline, .slim-video-information-title, .comment-text, .yt-core-attributed-string, a, button, span.yt-core-attributed-string {' +
+              '  color: #f1f1f1 !important;' +
+              '}' +
+              '.media-item-metadata, .subhead, .comment-header, .secondary-text {' +
+              '  color: #aaaaaa !important;' +
+              '}' +
+              'yt-chip-cloud-chip-renderer, .chip-container, ytm-chip-cloud-chip-renderer {' +
+              '  background-color: #272727 !important;' +
+              '  color: #f1f1f1 !important;' +
+              '}' +
+              'input, textarea, .searchbox-input {' +
+              '  background-color: #181818 !important;' +
+              '  color: #f1f1f1 !important;' +
+              '}';
+          } else {
+            style.textContent =
+              'html, body, ytm-app, ytm-browse, ytm-watch, ytm-search, #app, ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, .mobile-topbar-header, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-item-section-renderer, ytm-section-list-renderer, ytm-single-column-watch-next-results-renderer, ytm-engagement-panel-section-list-renderer, ytm-comment-thread-renderer, ytm-comment-renderer {' +
+              '  background-color: #ffffff !important;' +
+              '  color: #0f0f0f !important;' +
+              '}' +
+              'h1, h2, h3, h4, .media-item-headline, .slim-video-information-title, .comment-text, .yt-core-attributed-string, a, button, span.yt-core-attributed-string {' +
+              '  color: #0f0f0f !important;' +
+              '}' +
+              '.media-item-metadata, .subhead, .comment-header, .secondary-text {' +
+              '  color: #606060 !important;' +
+              '}' +
+              'input, textarea, .searchbox-input {' +
+              '  background-color: #f2f2f2 !important;' +
+              '  color: #0f0f0f !important;' +
+              '}';
+          }
+          (document.head || document.documentElement).appendChild(style);
+        }
+
+        window.__ytLiteApplyTheme = function(mode, systemIsDark) {
+          try {
+            var resolvedMode = mode || 'auto';
+            var wantDark = resolvedMode === 'dark' || (resolvedMode === 'auto' && !!systemIsDark);
+            window.__ytLiteThemeMode = resolvedMode;
+            window.__ytLiteSystemIsDark = !!systemIsDark;
+
+            // 1. Native-first: update PREF cookie, html[dark], color-scheme, and remove forced CSS
+            removeThemeFallbackStyle();
+            syncNativePrefCookie(resolvedMode);
+
+            var html = document.documentElement;
+            if (html) {
+              if (wantDark) {
+                html.setAttribute('dark', '');
+                html.style.colorScheme = 'dark';
+              } else {
+                html.removeAttribute('dark');
+                html.style.colorScheme = 'light';
+              }
+            }
+
+            var metaScheme = document.querySelector('meta[name="color-scheme"]');
+            if (!metaScheme && document.head) {
+              metaScheme = document.createElement('meta');
+              metaScheme.name = 'color-scheme';
+              document.head.appendChild(metaScheme);
+            }
+            if (metaScheme) metaScheme.content = wantDark ? 'dark' : 'light';
+
+            var metaTheme = document.querySelector('meta[name="theme-color"]');
+            if (metaTheme) metaTheme.content = wantDark ? '#0f0f0f' : '#ffffff';
+
+            // 2. Give YouTube's native styles a moment to apply; force CSS ONLY if native didn't work
+            if (window.__ytLiteThemeVerifyTimer) clearTimeout(window.__ytLiteThemeVerifyTimer);
+            window.__ytLiteThemeVerifyTimer = setTimeout(function() {
+              try {
+                if (window.__ytLitePipActive) return;
+                var lum = measurePageLuminance();
+                if (wantDark) {
+                  var nativeDarkWorked = lum !== null && lum < 0.35;
+                  if (!nativeDarkWorked) {
+                    applyThemeFallbackStyle(true);
+                  } else {
+                    removeThemeFallbackStyle();
+                  }
+                } else {
+                  var nativeLightWorked = lum !== null && lum > 0.65;
+                  if (!nativeLightWorked) {
+                    applyThemeFallbackStyle(false);
+                  } else {
+                    removeThemeFallbackStyle();
+                  }
+                }
+              } catch (eV) {}
+            }, 420);
+
+            return JSON.stringify({ wantDark: wantDark, nativeLum: measurePageLuminance() });
+          } catch (e) {
+            return '{}';
+          }
+        };
+
+        if (window.__ytLiteThemeMode) {
+          window.__ytLiteApplyTheme(window.__ytLiteThemeMode, window.__ytLiteSystemIsDark);
         }
 
         window.__ytLiteCollectAndReport();
